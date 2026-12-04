@@ -352,6 +352,14 @@ fn main() -> Result<()> {
                 peer_idle_s: idle,
                 tcp_fallback,
                 log_level: file.log_level.clone(),
+                max_peers: file.max_peers,
+                max_devices_per_net: file.max_devices_per_net,
+                max_networks: file.max_networks,
+                max_packet_bytes: file.max_packet_bytes,
+                reg_per_min: file.reg_per_min,
+                max_conns_per_ip: file.max_conns_per_ip,
+                relay_mbps_per_peer: file.relay_mbps_per_peer,
+                relay_burst_s: file.relay_burst_s,
             };
             check.validate()?;
             server::run(server::Cfg {
@@ -364,6 +372,14 @@ fn main() -> Result<()> {
                 metrics_bind: if metrics_addr.is_empty() { None } else { Some(metrics_addr) },
                 peer_idle_s: idle,
                 tcp_fallback,
+                max_peers: check.max_peers,
+                max_devices_per_net: check.max_devices_per_net,
+                max_networks: check.max_networks,
+                max_packet_bytes: check.max_packet_bytes,
+                reg_per_min: check.reg_per_min,
+                max_conns_per_ip: check.max_conns_per_ip,
+                relay_mbps_per_peer: check.relay_mbps_per_peer,
+                relay_burst_s: check.relay_burst_s,
             })?;
         }
 

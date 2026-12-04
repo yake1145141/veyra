@@ -79,18 +79,26 @@ struct Bucket {
     rate_bps: f64,
     tokens: f64,
     last: Instant,
+    /// 桶容量（秒 × 速率），限制突发量
+    burst_s: f64,
 }
 
 impl Bucket {
-    fn new(mbps: f64) -> Self {
+    fn new(mbps: f64, burst_s: f64) -> Self {
         let rate = mbps * 1_000_000.0 / 8.0;
-        Bucket { rate_bps: rate, tokens: rate * 0.1, last: Instant::now() }
+        let burst = if burst_s > 0.0 { burst_s } else { 0.1 };
+        Bucket {
+            rate_bps: rate,
+            tokens: rate * burst,
+            last: Instant::now(),
+            burst_s: burst,
+        }
     }
     fn allow(&mut self, n: usize) -> bool {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f64();
         self.last = now;
-        let cap = self.rate_bps * 0.1;
+        let cap = self.rate_bps * self.burst_s;
         self.tokens = (self.tokens + dt * self.rate_bps).min(cap);
         if self.tokens >= n as f64 {
             self.tokens -= n as f64;
@@ -101,6 +109,49 @@ impl Bucket {
     }
 }
 
+/// 按来源 IP 的注册频率限制（固定窗口计数）。
+///
+/// 目的不是限速，而是挡住两类行为：
+/// * 客户端 bug 导致的注册风暴（0.7.8 的 2 秒定时注册一旦网络抖动就会叠加）；
+/// * 暴力猜测网络密码。
+///
+/// 用固定窗口而不是滑动窗口：实现简单、内存有界、误判代价可控。
+struct RegLimiter {
+    per_min: u32,
+    /// IP -> (窗口起始分钟, 计数)
+    hits: HashMap<std::net::IpAddr, (u64, u32)>,
+    last_cleanup: Instant,
+}
+
+impl RegLimiter {
+    fn new(per_min: u32) -> Self {
+        RegLimiter { per_min, hits: HashMap::new(), last_cleanup: Instant::now() }
+    }
+
+    /// 返回 true 表示放行。
+    fn allow(&mut self, ip: std::net::IpAddr, now_min: u64) -> bool {
+        if self.per_min == 0 {
+            return true;
+        }
+        // 定期清理旧窗口，避免长期运行时表无限增长
+        if self.last_cleanup.elapsed() > Duration::from_secs(60) {
+            self.last_cleanup = Instant::now();
+            let cur = now_min;
+            self.hits.retain(|_, (win, _)| cur.saturating_sub(*win) <= 2);
+        }
+        let e = self.hits.entry(ip).or_insert((now_min, 0));
+        if e.0 != now_min {
+            *e = (now_min, 0);
+        }
+        if e.1 >= self.per_min {
+            return false;
+        }
+        e.1 += 1;
+        true
+    }
+}
+
+#[derive(Clone)]
 pub struct Cfg {
     pub bind: String,
     pub net_key: Option<Vec<u8>>,
@@ -114,6 +165,33 @@ pub struct Cfg {
     pub peer_idle_s: u64,
     /// 是否启用 TCP 回退监听
     pub tcp_fallback: bool,
+    /// 最大并发在线设备数
+    pub max_peers: usize,
+    /// 单网络最大设备数
+    pub max_devices_per_net: usize,
+    /// 最大网络数
+    pub max_networks: usize,
+    /// 单包最大字节数
+    pub max_packet_bytes: usize,
+    /// 每个来源 IP 每分钟注册上限（0 = 不限）
+    pub reg_per_min: u32,
+    /// 每个来源 IP 同时允许的 TCP 回退连接数
+    pub max_conns_per_ip: usize,
+    /// 单设备中继限速（Mbps），0 = 用全局值
+    pub relay_mbps_per_peer: f64,
+    /// 中继令牌桶容量（秒）
+    pub relay_burst_s: f64,
+}
+
+impl Cfg {
+    /// 单个设备实际使用的中继速率（Mbps）。
+    fn peer_relay_mbps(&self) -> f64 {
+        if self.relay_mbps_per_peer > 0.0 {
+            self.relay_mbps_per_peer
+        } else {
+            self.relay_mbps
+        }
+    }
 }
 
 struct Inner {
@@ -131,6 +209,8 @@ struct Counters {
     rejected: AtomicU64,
     /// 口令校验失败次数（用于发现爆破行为）
     auth_failed: AtomicU64,
+    /// 被注册频率限制挡下的次数
+    rate_limited: AtomicU64,
     started: Instant,
 }
 
@@ -274,9 +354,17 @@ pub fn run(cfg: Cfg) -> Result<()> {
         regs: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
         auth_failed: AtomicU64::new(0),
+        rate_limited: AtomicU64::new(0),
         started: Instant::now(),
     });
-    let bucket = Arc::new(Mutex::new(Bucket::new(cfg.relay_mbps)));
+    let bucket = Arc::new(Mutex::new(Bucket::new(
+        cfg.peer_relay_mbps(),
+        cfg.relay_burst_s,
+    )));
+    let reg_limiter = Arc::new(Mutex::new(RegLimiter::new(cfg.reg_per_min)));
+    // 每 IP 的 TCP 回退连接计数
+    let conn_counts: Arc<Mutex<HashMap<std::net::IpAddr, usize>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 
     println!(
         "[supernode] udp://{}  tcp://0.0.0.0:{}  中继限速={} Mbps  调优={}",
@@ -310,6 +398,10 @@ pub fn run(cfg: Cfg) -> Result<()> {
         let sd = cfg.state_dir.clone();
         let b = bucket.clone();
         let tcp_on = cfg.tcp_fallback;
+        let cfg_arc = Arc::new(cfg.clone());
+        let rl = reg_limiter.clone();
+        let cc = conn_counts.clone();
+        let cnt_tcp = cnt.clone();
         // TCP 回退要与 UDP 用同一主机地址：配置成 127.0.0.1 时不应该在 0.0.0.0 上再开一个口
         let tcp_host: String = cfg
             .bind
@@ -330,14 +422,40 @@ pub fn run(cfg: Cfg) -> Result<()> {
             };
             println!("[tcp] listening {tcp_host}:{port}");
             for c2 in l.incoming() {
-                if let Ok(s) = c2 {
-                    let i2 = i.clone();
-                    let u2 = u4.clone();
-                    let c3 = c.clone();
-                    let sd2 = sd.clone();
-                    let b2 = b.clone();
-                    std::thread::spawn(move || tcp_conn(s, i2, u2, c3, sd2, b2));
+                let Ok(s) = c2 else { continue };
+                let ip = match s.peer_addr() {
+                    Ok(a) => a.ip(),
+                    Err(_) => continue,
+                };
+                // 每 IP 并发连接上限：防止单机用大量 TCP 连接耗尽线程
+                {
+                    let mut g = cc.lock().unwrap();
+                    let n = g.entry(ip).or_insert(0);
+                    if *n >= cfg_arc.max_conns_per_ip {
+                        cnt_tcp.rejected.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    *n += 1;
                 }
+                let i2 = i.clone();
+                let u2 = u4.clone();
+                let c3 = c.clone();
+                let sd2 = sd.clone();
+                let b2 = b.clone();
+                let cf2 = cfg_arc.clone();
+                let rl2 = rl.clone();
+                let cc2 = cc.clone();
+                std::thread::spawn(move || {
+                    tcp_conn(s, i2, u2, c3, sd2, b2, cf2, rl2);
+                    // 连接结束必须归还计数，否则上限会被永久占用
+                    let mut g = cc2.lock().unwrap();
+                    if let Some(n) = g.get_mut(&ip) {
+                        *n = n.saturating_sub(1);
+                        if *n == 0 {
+                            g.remove(&ip);
+                        }
+                    }
+                });
             }
         });
     }
@@ -352,6 +470,11 @@ pub fn run(cfg: Cfg) -> Result<()> {
             match udp.recv_from(&mut buf) {
                 Ok((n, src)) => {
                     got += 1;
+                    // 单包上限：超长报文直接丢弃，防止放大攻击与内存耗尽
+                    if n > cfg.max_packet_bytes {
+                        cnt.rejected.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
                     let data = buf[..n].to_vec();
                     let text = if data.first() == Some(&b'{') {
                         Some(String::from_utf8_lossy(&data).to_string())
@@ -403,6 +526,8 @@ pub fn run(cfg: Cfg) -> Result<()> {
                                     &inner,
                                     &cnt,
                                     &cfg.state_dir,
+                                    &cfg,
+                                    &reg_limiter,
                                     RegArgs {
                                         proto,
                                         device: &device,
@@ -550,8 +675,24 @@ fn hex_fixed<const N: usize>(s: &str, what: &'static str) -> Result<[u8; N], Vey
     Ok(out)
 }
 
-fn handle_reg(inner: &Shared, cnt: &Arc<Counters>, state_dir: &str, a: RegArgs<'_>) -> Ctrl {
+fn handle_reg(
+    inner: &Shared,
+    cnt: &Arc<Counters>,
+    state_dir: &str,
+    cfg: &Cfg,
+    limiter: &Arc<Mutex<RegLimiter>>,
+    a: RegArgs<'_>,
+) -> Ctrl {
     let net = a.net;
+
+    // 注册频率限制：按来源 IP，防止注册风暴与暴力猜测密码
+    {
+        let now_min = now_secs() / 60;
+        if !limiter.lock().unwrap().allow(a.src.ip(), now_min) {
+            cnt.rate_limited.fetch_add(1, Ordering::Relaxed);
+            return Ctrl::error(net, "rate_limited", "注册过于频繁，请稍后重试");
+        }
+    }
 
     // 协议版本分流：旧客户端得到明确的升级提示，而不是无限重试
     if a.proto < PROTO_VERSION {
@@ -616,6 +757,11 @@ fn handle_reg(inner: &Shared, cnt: &Arc<Counters>, state_dir: &str, a: RegArgs<'
         if !a.create {
             cnt.rejected.fetch_add(1, Ordering::Relaxed);
             return Ctrl::error(net, "network_not_found", "网络不存在");
+        }
+        // 容量保护：网络数量
+        if g.nets.len() >= cfg.max_networks {
+            cnt.rejected.fetch_add(1, Ordering::Relaxed);
+            return Ctrl::error(net, "capacity", "服务端网络数量已达上限");
         }
         let Some(vk_hex) = a.verify_key else {
             return Ctrl::error(net, "malformed", "创建网络必须提交验证密钥");
@@ -716,6 +862,19 @@ fn handle_reg(inner: &Shared, cnt: &Arc<Counters>, state_dir: &str, a: RegArgs<'
     let vip = format!("100.64.{cidr}.{vip_last}");
 
     // 复用或新建 peer
+    let existing = g.peers.values().any(|p| p.device == a.device && p.net == net);
+    if !existing {
+        // 容量保护：只对新上线设备计数，重连不受影响
+        if g.peers.len() >= cfg.max_peers {
+            cnt.rejected.fetch_add(1, Ordering::Relaxed);
+            return Ctrl::error(net, "capacity", "服务端在线设备数已达上限");
+        }
+        let net_devices = g.nets.get(net).map(|n| n.devices.len()).unwrap_or(0);
+        if net_devices > cfg.max_devices_per_net {
+            cnt.rejected.fetch_add(1, Ordering::Relaxed);
+            return Ctrl::error(net, "capacity", "该网络设备数量已达上限");
+        }
+    }
     let id = if let Some(p) = g.peers.values_mut().find(|p| p.device == a.device && p.net == net) {
         p.name = name.to_string();
         p.mode = a.mode.to_string();
@@ -771,6 +930,8 @@ fn tcp_conn(
     cnt: Arc<Counters>,
     state_dir: String,
     bucket: Arc<Mutex<Bucket>>,
+    cfg: Arc<Cfg>,
+    reg_limiter: Arc<Mutex<RegLimiter>>,
 ) {
     s.set_nodelay(true).ok();
     let peer_addr = s.peer_addr().ok();
@@ -810,6 +971,8 @@ fn tcp_conn(
                     &inner,
                     &cnt,
                     &state_dir,
+                    &cfg,
+                    &reg_limiter,
                     RegArgs {
                         proto,
                         device: &device,

@@ -437,7 +437,6 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
     let mut pkt = vec![0u8; 4096];
     let mut last_reg = Instant::now() - Duration::from_secs(60);
     let mut last_snap = Instant::now();
-    let route_hdr = 6usize;
 
     loop {
         // 控制命令

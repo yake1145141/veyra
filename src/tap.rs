@@ -1,7 +1,7 @@
 //! 虚拟网卡：TAP(二层以太网) 与 TUN(三层 IP) 双模式
 
 use anyhow::{bail, Context, Result};
-use libc::{c_char, c_int, c_short, c_ulong, ifreq, IFF_NO_PI, IFF_TAP, IFF_TUN, TUNSETIFF};
+use libc::{c_char, c_int, c_short, ifreq, IFF_NO_PI, IFF_TAP, IFF_TUN, TUNSETIFF};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::io::AsRawFd;

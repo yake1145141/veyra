@@ -38,6 +38,54 @@ pub struct ServerFile {
     /// 日志等级：error / warn / info / debug
     #[serde(default = "d_level")]
     pub log_level: String,
+
+    // ---------- 容量与资源保护 ----------
+    /// 最大并发在线设备数（所有网络合计）。0 表示不限制（不建议）
+    #[serde(default = "d_max_peers")]
+    pub max_peers: usize,
+    /// 单个网络最多设备数
+    #[serde(default = "d_max_net_devices")]
+    pub max_devices_per_net: usize,
+    /// 最多网络数量
+    #[serde(default = "d_max_nets")]
+    pub max_networks: usize,
+    /// 单包最大字节数（超过直接丢弃，防御超大报文耗尽内存）
+    #[serde(default = "d_max_packet")]
+    pub max_packet_bytes: usize,
+    /// 每个来源 IP 每分钟最多注册次数（0 表示不限制）
+    #[serde(default = "d_reg_limit")]
+    pub reg_per_min: u32,
+    /// 每个来源 IP 同时允许的 TCP 回退连接数
+    #[serde(default = "d_max_conns")]
+    pub max_conns_per_ip: usize,
+    /// 单设备中继限速（Mbps），0 表示使用全局 relay_mbps
+    #[serde(default)]
+    pub relay_mbps_per_peer: f64,
+    /// 中继令牌桶容量（秒）。越小越不容易突发占满带宽
+    #[serde(default = "d_burst")]
+    pub relay_burst_s: f64,
+}
+
+fn d_max_peers() -> usize {
+    10_000
+}
+fn d_max_net_devices() -> usize {
+    253
+}
+fn d_max_nets() -> usize {
+    65_536
+}
+fn d_max_packet() -> usize {
+    2048
+}
+fn d_reg_limit() -> u32 {
+    120
+}
+fn d_max_conns() -> usize {
+    64
+}
+fn d_burst() -> f64 {
+    0.1
 }
 
 fn d_bind() -> String {
@@ -76,6 +124,14 @@ impl Default for ServerFile {
             peer_idle_s: d_idle(),
             tcp_fallback: d_true(),
             log_level: d_level(),
+            max_peers: d_max_peers(),
+            max_devices_per_net: d_max_net_devices(),
+            max_networks: d_max_nets(),
+            max_packet_bytes: d_max_packet(),
+            reg_per_min: d_reg_limit(),
+            max_conns_per_ip: d_max_conns(),
+            relay_mbps_per_peer: 0.0,
+            relay_burst_s: d_burst(),
         }
     }
 }
@@ -130,6 +186,35 @@ impl ServerFile {
                 LEVELS,
                 self.log_level
             );
+        }
+        // 容量参数：0 会让服务端拒绝一切，必须显式拒绝
+        if self.max_peers == 0 {
+            bail!("max_peers 不能为 0；如需不限制请填一个足够大的值");
+        }
+        if self.max_devices_per_net == 0 || self.max_devices_per_net > 253 {
+            bail!(
+                "max_devices_per_net 必须在 1 ~ 253 之间（/24 网段可用主机数），当前值: {}",
+                self.max_devices_per_net
+            );
+        }
+        if self.max_networks == 0 {
+            bail!("max_networks 不能为 0");
+        }
+        // 报文上限：太小会把正常帧丢掉，太大则给了攻击者放大内存的机会
+        if self.max_packet_bytes < 512 || self.max_packet_bytes > 65_535 {
+            bail!(
+                "max_packet_bytes 必须在 512 ~ 65535 之间，当前值: {}",
+                self.max_packet_bytes
+            );
+        }
+        if !(0.0..=1.0).contains(&self.relay_burst_s) || self.relay_burst_s <= 0.0 {
+            bail!(
+                "relay_burst_s 必须大于 0 且不超过 1.0，当前值: {}",
+                self.relay_burst_s
+            );
+        }
+        if self.relay_mbps_per_peer < 0.0 {
+            bail!("relay_mbps_per_peer 不能为负数，当前值: {}", self.relay_mbps_per_peer);
         }
         Ok(())
     }
@@ -202,5 +287,70 @@ mod tests {
     fn 拒绝非法日志等级() {
         let e = ServerFile::parse("log_level = \"loud\"\n").unwrap_err().to_string();
         assert!(e.contains("log_level"), "{e}");
+    }
+
+    #[test]
+    fn 容量参数有合理默认值() {
+        let c = ServerFile::default();
+        assert_eq!(c.max_peers, 10_000);
+        assert_eq!(c.max_devices_per_net, 253);
+        assert_eq!(c.max_packet_bytes, 2048);
+        assert_eq!(c.reg_per_min, 120);
+        assert_eq!(c.max_conns_per_ip, 64);
+        assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn 拒绝零容量() {
+        assert!(ServerFile::parse("max_peers = 0\n").is_err());
+        assert!(ServerFile::parse("max_networks = 0\n").is_err());
+    }
+
+    #[test]
+    fn 拒绝超出_24_网段的设备上限() {
+        // 100.64.X.0/24 最多 253 个可用主机地址
+        let e = ServerFile::parse("max_devices_per_net = 300\n").unwrap_err().to_string();
+        assert!(e.contains("max_devices_per_net"), "{e}");
+        assert!(ServerFile::parse("max_devices_per_net = 0\n").is_err());
+    }
+
+    #[test]
+    fn 拒绝危险的报文上限() {
+        // 太小会误伤正常帧
+        assert!(ServerFile::parse("max_packet_bytes = 100\n").is_err());
+        // 太大给了放大攻击空间
+        assert!(ServerFile::parse("max_packet_bytes = 1000000\n").is_err());
+        assert!(ServerFile::parse("max_packet_bytes = 1500\n").is_ok());
+    }
+
+    #[test]
+    fn 拒绝非法突发窗口() {
+        assert!(ServerFile::parse("relay_burst_s = 0.0\n").is_err());
+        assert!(ServerFile::parse("relay_burst_s = 5.0\n").is_err());
+        assert!(ServerFile::parse("relay_burst_s = 0.2\n").is_ok());
+    }
+
+    #[test]
+    fn 限速可以按设备单独设置() {
+        let c = ServerFile::parse("relay_mbps_per_peer = 5.0\n").unwrap();
+        assert_eq!(c.relay_mbps_per_peer, 5.0);
+        // 负数是配置错误
+        assert!(ServerFile::parse("relay_mbps_per_peer = -1.0\n").is_err());
+    }
+
+    #[test]
+    fn 完整配置样例文件可解析() {
+        // 保证随仓库发布的示例配置真的能用，而不是写了个错的
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("veyra-server.example.toml");
+        let text = std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| panic!("读取示例配置 {} 失败: {e}", p.display()));
+        let c = ServerFile::parse(&text).unwrap_or_else(|e| panic!("示例配置不合法: {e}"));
+        assert!(c.validate().is_ok());
+        // 示例里指标接口必须是本机地址，不能默认暴露公网
+        assert!(
+            c.metrics_bind.starts_with("127.0.0.1") || c.metrics_bind.is_empty(),
+            "示例配置的 metrics_bind 不应默认暴露公网: {}",
+            c.metrics_bind
+        );
     }
 }

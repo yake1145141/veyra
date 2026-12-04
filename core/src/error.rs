@@ -66,19 +66,17 @@ pub enum Recovery {
     Retry,
     /// 不要自动重试，需要用户或房主介入。
     Fatal,
-    /// 需要用户修正凭据（改密码）。
+    /// 需要用户修正本机凭据或设置（密码、系统时钟）。
     FixCredentials,
 }
 
 impl VeyraError {
     pub fn recovery(&self) -> Recovery {
         match self {
-            // 网络抖动、服务端过载、限流都值得重试
-            VeyraError::RateLimited | VeyraError::Capacity(_) | VeyraError::ClockSkew => {
-                Recovery::Retry
-            }
-            // 密码错了要用户改
-            VeyraError::BadPassword => Recovery::FixCredentials,
+            // 服务端过载与限流是临时的，退避后重试有意义
+            VeyraError::RateLimited | VeyraError::Capacity(_) => Recovery::Retry,
+            // 密码错了要用户改；时钟偏差也要用户改（见下）
+            VeyraError::BadPassword | VeyraError::ClockSkew => Recovery::FixCredentials,
             // 下面这些重试多少次都没用
             VeyraError::DeviceMismatch
             | VeyraError::DeviceRevoked
@@ -145,5 +143,12 @@ mod tests {
         // 被吊销绝不能靠重试绕过
         assert_eq!(VeyraError::DeviceRevoked.recovery(), Recovery::Fatal);
         assert_eq!(VeyraError::Replay.recovery(), Recovery::Fatal);
+    }
+
+    #[test]
+    fn 时钟偏差不归类为可重试() {
+        // 时钟偏差不会因为重试而消失。若归类为 Retry，客户端会每 2 秒
+        // 重试一次、永远失败——正是必须避免的无限重试。
+        assert_eq!(VeyraError::ClockSkew.recovery(), Recovery::FixCredentials);
     }
 }
