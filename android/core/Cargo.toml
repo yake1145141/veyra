@@ -1,9 +1,12 @@
 [package]
-name = "veyra-core"
-version = "0.1.0"
+name = "veyra-android-core"
+version = "1.0.0"
 edition = "2021"
+license = "MIT"
+description = "Veyra Android JNI core: VpnService TUN + signed registration"
 
 [lib]
+# 库名必须保持 veyra_core，Kotlin 侧的 System.loadLibrary("veyra_core") 依赖它
 name = "veyra_core"
 crate-type = ["cdylib", "rlib"]
 
@@ -17,6 +20,9 @@ hex = "0.4"
 rand = "0.8"
 chacha20poly1305 = "0.10"
 jni = "0.21"
+# 共享核心：密钥派生与设备身份只有一份实现。
+# 用 `shared` 作为依赖键，避免与本 crate 的库名 `veyra_core` 冲突。
+shared = { package = "veyra-core", path = "../../core" }
 
 [profile.release]
 opt-level = "z"

@@ -68,13 +68,22 @@ class VeyraVpnService : VpnService() {
             ACTION_START -> {
                 val net = intent.getStringExtra(EXTRA_NET).orEmpty()
                 val pass = intent.getStringExtra(EXTRA_PASS).orEmpty()
-                val device = intent.getStringExtra(EXTRA_DEVICE).orEmpty()
                 val name = intent.getStringExtra(EXTRA_NAME).orEmpty()
+
+                // 设备身份种子：由 Android Keystore 保护的 AES-GCM 密文解出。
+                // 不再从 SharedPreferences 读明文设备码——那样任何人都能冒充。
+                val seedHex = try {
+                    IdentityStore.loadOrCreateSeed(this)
+                } catch (e: Throwable) {
+                    notify("连接失败", "无法读取设备身份: ${e.message}")
+                    stopEverything()
+                    return START_NOT_STICKY
+                }
 
                 startForegroundSafe(buildNotification("正在连接…", "等待服务器分配虚拟 IP"))
 
                 val ok = try {
-                    VeyraCore.nativeStart(net, pass, device, name, Prefs(this).server)
+                    VeyraCore.nativeStart(net, pass, seedHex, name, Prefs(this).server)
                 } catch (e: Throwable) {
                     false
                 }

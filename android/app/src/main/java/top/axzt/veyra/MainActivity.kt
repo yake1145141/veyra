@@ -92,9 +92,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------- 渲染
+    /**
+     * 本机设备码。
+     *
+     * 优先用核心返回的值（由 Ed25519 公钥派生，是真实身份）；
+     * 还没连上时退回占位符，避免界面上显示一个假的、和实际不一致的码。
+     */
+    private fun myDeviceCode(): String =
+        lastSnap.myDevice.ifEmpty { "（连接后显示）" }
+
     private fun render(snap: Snapshot) {
         lastSnap = snap
-        val id = "设备码 ${prefs.device} · 名字 ${prefs.name}"
+        val id = "设备码 ${myDeviceCode()} · 名字 ${prefs.name}"
         tvIdentity.text = id
 
         val statusText = when {
@@ -132,7 +141,6 @@ class MainActivity : AppCompatActivity() {
             action = VeyraVpnService.ACTION_START
             putExtra(VeyraVpnService.EXTRA_NET, prefs.net)
             putExtra(VeyraVpnService.EXTRA_PASS, prefs.pass)
-            putExtra(VeyraVpnService.EXTRA_DEVICE, prefs.device)
             putExtra(VeyraVpnService.EXTRA_NAME, prefs.name)
         }
         startForegroundService(i)
@@ -165,7 +173,7 @@ class MainActivity : AppCompatActivity() {
         val actions = ArrayList<String>()
         actions.add("复制虚拟 IP")
         actions.add("测延迟（Veyra 内网）")
-        if (lastSnap.owner && p.device != prefs.device) {
+        if (lastSnap.owner && p.device != lastSnap.myDevice) {
             actions.add("踢出网络并拉黑")
         }
         AlertDialog.Builder(this)
@@ -204,18 +212,19 @@ class MainActivity : AppCompatActivity() {
             4 -> serverDialog()
             1 -> renameDialog()
             2 -> {
-                copy(prefs.device)
+                copy(myDeviceCode())
                 toast("设备码已复制")
             }
             3 -> AlertDialog.Builder(this)
                 .setTitle("关于 Veyra")
                 .setMessage(
-                    "Veyra 安卓客户端\n\n" +
+                    "Veyra 安卓客户端 1.0.0\n\n" +
                         "· 与 Windows/Linux 端互通，同一网络名+密码即可组网\n" +
-                        "· 数据面 ChaCha20-Poly1305 加密，中继无法解密\n" +
+                        "· 数据面 ChaCha20-Poly1305 端到端加密，中继无法解密\n" +
+                        "· 设备身份为 Ed25519 密钥，由 Android Keystore 保护\n" +
                         "· 打洞直连优先，失败自动走中继\n" +
                         "· 内核版本 ${VeyraCore.nativeVersion()}\n\n" +
-                        "设备码：${prefs.device}"
+                        "设备码：${myDeviceCode()}"
                 )
                 .setPositiveButton("好", null)
                 .show()

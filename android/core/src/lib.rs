@@ -1,4 +1,4 @@
-//! Veyra Android 核心（JNI）
+﻿//! Veyra Android 核心（JNI）
 //!
 //! 复用桌面端的报文与加密实现（wire.rs / msgs.rs / identity.rs），
 //! 网卡改成 Android VpnService 提供的 TUN fd（L3 报文）。
@@ -20,10 +20,12 @@ use std::time::{Duration, Instant};
 mod wire;
 #[path = "../../../src/msgs.rs"]
 mod msgs;
-#[path = "../../../src/identity.rs"]
-mod identity;
 
-use msgs::{Ctrl, PeerInfo};
+use msgs::{Ctrl, JoinAuth, PeerInfo, PROTO_VERSION};
+// 共享核心在 Cargo.toml 里以 `shared` 别名引入，避免与本 crate 库名冲突
+use shared::auth::build_join_request;
+use shared::identity::DeviceIdentity;
+use shared::kdf::{self, NetworkParams};
 
 // ---------------------------------------------------------------- 对外状态
 #[derive(Clone, Serialize, Default)]
@@ -151,6 +153,14 @@ struct Ctx {
     name: String,
     sup: SocketAddr,
     psk: [u8; 32],
+    /// 设备身份密钥（Ed25519）。真正的身份，设备码由它派生。
+    identity: DeviceIdentity,
+    /// 由口令派生的密钥集合（含 verify_key 与 data_key）
+    keys: shared::kdf::DerivedKeys,
+    /// 网络盐（hex），每次注册都要带上
+    salt_hex: String,
+    /// 启动时网络是否已存在（决定是否提交创建材料）
+    net_existed: bool,
     udp: UdpSocket,
     my_id: u32,
     owner: bool,
@@ -165,18 +175,58 @@ fn local_addrs(_port: u16) -> Vec<String> {
     Vec::new()
 }
 
+/// 从 Kotlin 传入的种子恢复设备身份。
+///
+/// Kotlin 侧用 Android Keystore 保护这 32 字节种子（见 `VeyraCore.kt` 的
+/// `loadOrCreateSeed`），JNI 这里只负责还原成可用的密钥对。
+/// 传入空串或非法 hex 时临时生成一个——但这意味着设备身份不持久，
+/// 上层必须记录并提示，不能当作正常路径。
+fn identity_from_seed_hex(seed_hex: &str) -> DeviceIdentity {
+    if let Ok(raw) = hex::decode(seed_hex.trim()) {
+        if raw.len() == 32 {
+            let mut seed = [0u8; 32];
+            seed.copy_from_slice(&raw);
+            return DeviceIdentity::from_secret_bytes(seed);
+        }
+    }
+    DeviceIdentity::generate()
+}
+
 impl Ctx {
     fn reg(&mut self) -> Result<()> {
-        let auth = identity::auth_proof(&self.net, &self.pass);
+        // 每次注册都用新的时间戳与 nonce，避免被服务端判为重放
+        let jr = build_join_request(
+            &self.identity,
+            &self.keys,
+            &self.net,
+            shared::identity::now_secs(),
+        );
         let m = Ctrl::Reg {
-            device: self.device.clone(),
+            proto: PROTO_VERSION,
+            device: self.identity.device_code(),
             name: self.name.clone(),
             net: self.net.clone(),
-            auth,
+            auth: Some(JoinAuth {
+                pubkey: hex::encode(jr.challenge.public_key),
+                ts: jr.challenge.timestamp,
+                nonce: hex::encode(jr.challenge.nonce),
+                proof: hex::encode(jr.password_proof),
+                sig: hex::encode(jr.signature),
+            }),
             mode: "l3".into(),
             tcp_port: 0,
-            create: false,
+            create: !self.net_existed,
             locals: local_addrs(0),
+            verify_key: if self.net_existed {
+                None
+            } else {
+                Some(hex::encode(self.keys.verify_key))
+            },
+            salt: if self.net_existed {
+                None
+            } else {
+                Some(self.salt_hex.clone())
+            },
         };
         let b = serde_json::to_vec(&m)?;
         self.udp.send_to(&b, self.sup)?;
@@ -457,9 +507,39 @@ fn defrag(reasm: &mut Reasm, data: &[u8]) -> Option<Vec<u8>> {
     Some(data.to_vec())
 }
 
+/// 向服务端查询网络公开参数（盐）。
+///
+/// 返回 `(salt_hex, 网络是否已存在, 服务端协议版本)`。
+fn fetch_net_info(udp: &UdpSocket, sup: SocketAddr, net: &str) -> Result<(String, bool, u16)> {
+    let m = Ctrl::NetInfo { net: net.to_string() };
+    let b = serde_json::to_vec(&m)?;
+    udp.send_to(&b, sup)?;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut buf = [0u8; 4096];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(anyhow!("查询网络参数超时"));
+        }
+        match udp.recv_from(&mut buf) {
+            Ok((n, from)) if from == sup => {
+                if let Ok(Ctrl::NetInfoReply { salt, exists, proto, .. }) =
+                    serde_json::from_slice::<Ctrl>(&buf[..n])
+                {
+                    return Ok((salt, exists, proto));
+                }
+            }
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 // ---------------------------------------------------------------- 主循环
 fn run_loop(net: String, pass: String, device: String, name: String, sup: SocketAddr) {
-    let psk = identity::data_key(&net, &pass);
     let udp = match UdpSocket::bind("0.0.0.0:0") {
         Ok(u) => u,
         Err(e) => {
@@ -474,13 +554,64 @@ fn run_loop(net: String, pass: String, device: String, name: String, sup: Socket
         g.udp_fd = udp_fd;
     }
 
+    // 取盐 -> Argon2id 派生。没有盐就无法与服务端派生出一致的密钥。
+    let (salt_hex, net_existed, server_proto) = match fetch_net_info(&udp, sup, &net) {
+        Ok(v) => v,
+        Err(e) => {
+            set_err(format!("查询网络参数失败：{e}"));
+            set_phase("failed");
+            return;
+        }
+    };
+    if server_proto < PROTO_VERSION {
+        set_err(format!(
+            "服务端协议版本 {server_proto} 过旧，本客户端需要 {PROTO_VERSION}"
+        ));
+        set_phase("failed");
+        return;
+    }
+    let salt_hex = if net_existed && !salt_hex.is_empty() {
+        salt_hex
+    } else {
+        hex::encode(kdf::gen_salt())
+    };
+    let salt = match hex::decode(&salt_hex) {
+        Ok(raw) if raw.len() == kdf::SALT_LEN => {
+            let mut s = [0u8; kdf::SALT_LEN];
+            s.copy_from_slice(&raw);
+            s
+        }
+        _ => {
+            set_err("服务端返回的盐格式非法");
+            set_phase("failed");
+            return;
+        }
+    };
+    let keys = match kdf::derive_keys(&net, &pass, &salt, NetworkParams::DEFAULT) {
+        Ok(k) => k,
+        Err(e) => {
+            set_err(format!("密钥派生失败：{e}"));
+            set_phase("failed");
+            return;
+        }
+    };
+    let psk = keys.data_key;
+
+    // 身份密钥由 Kotlin 侧通过 JNI 传入（Android Keystore 保护），
+    // 这里拿到的 device 参数就是它派生的设备码；若为空则临时生成。
+    let identity = identity_from_seed_hex(&device);
+
     let mut ctx = Ctx {
         net: net.clone(),
         pass,
-        device: device.clone(),
+        device: identity.device_code(),
         name: name.clone(),
         sup,
         psk,
+        identity,
+        keys,
+        salt_hex,
+        net_existed,
         udp,
         my_id: 0,
         owner: false,
