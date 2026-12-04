@@ -1,37 +1,117 @@
 # 更新日志
 
+本文件记录每个版本的实际改动。遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
 ## 1.0.0（2026-12-04）正式版
 
-### 开源
+首个可自建、可自行编译的开源正式版本。
 
-- **服务端、Windows 客户端、Android 客户端、Linux 客户端、共享核心全部开源**（MIT）
-- 新增 `LICENSE`、`NOTICE`、`THIRD_PARTY_LICENSES.md`、`SECURITY.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`
-- 补充 Docker / systemd / 安装脚本等部署交付物
+### 破坏性变更
 
-### 服务端（可自建）
+- **协议版本从 1 升到 2**（`PROTO_VERSION = 2`）。0.7.8 客户端连接 1.0.0 服务端时会收到
+  `err_code = "upgrade_required"` 并**停止重试**（归类为 `Fatal`），不再陷入无限重连。
+  1.0.0 客户端连旧服务端会主动报 `server_outdated`。**升级时请先升级服务端，再升级客户端。**
+- **密钥派生算法变更**：从单轮 `SHA256(prefix || password || net)` 改为
+  `Argon2id(m=19MiB, t=2, p=1)` + `HKDF-SHA256` 域分离。相同网络名与密码在新旧版本下
+  派生出**不同的**密钥，因此新旧版本无法互通。
+- **设备身份变更**：设备码不再由客户端随机生成，而是由 Ed25519 公钥派生。旧设备码
+  在新版本中不再有效，所有设备需重新加入网络并由房主授权。
+- 新增 `proto` 字段参与签名，防止降级攻击。
 
-- 新增 TOML 配置文件（`veyra-server.example.toml`），所有参数可配且有合法性校验
-- 新增 `veyra-server` 独立入口（按文件名自动进入服务端模式）
-- **安全修复**：指标接口由 `0.0.0.0:9177` 改为默认 `127.0.0.1:9177`，不再默认暴露公网
-- **修复**：TCP 回退监听此前固定绑定 `0.0.0.0`，现在跟随 `bind` 中的主机地址
-- 中继限速、空闲超时、TCP 回退开关全部可从配置调整
-- 新增 `deploy/install-server.sh`（安装/升级/回滚/卸载，幂等）
-- 新增 `Dockerfile`、`docker-compose.yml`、`.dockerignore`
+### 安全
 
-### 客户端
+- **新增盐机制**：网络创建时生成 16 字节随机盐，由服务端保存并通过 `netinfo`
+  下发。消除了「相同网络名+密码在任何部署中派生出相同密钥」的问题。
+- **Argon2id 密钥派生**：内存硬化（19 MiB/次），把 GPU 离线爆破的性价比压到极低。
+  参数记录在 `NetworkParams` 并参与协议版本校验，将来调参不会破坏老网络。
+- **HKDF 域分离**：`verify_key`（交给服务端）与 `data_key`（永不离开客户端）由
+  HKDF-SHA256 派生，是密码学独立的两把密钥，而不是「同一哈希加不同前缀」。
+- **Ed25519 设备身份**：注册时对
+  `(identity_version, network, device_code, public_key, timestamp, nonce)`
+  做长度前缀编码后签名。签名覆盖网络名，攻击者无法把报文搬到其他网络。
+- **防重放**：nonce 一次性 + ±120 秒时间窗。服务端维护带过期的 nonce 缓存。
+- **设备登记与吊销**：服务端为每个网络保存「设备码 → 公钥」绑定。首次登记后公钥
+  不可替换。吊销绑定公钥，换设备码无法绕过。
+- **私钥存储**：
+  - Windows：DPAPI（`CryptProtectData`），绑定当前用户账户，拷到其他机器无法解密
+  - Android：Android Keystore 生成的不可导出 AES-256-GCM 密钥包裹种子
+  - Linux：`0600` 权限文件（**已知降级，不防 root**，见 `SECURITY.md`）
+- **指标接口默认只绑本机**：`0.0.0.0:9177` → `127.0.0.1:9177`，不再默认暴露公网。
+- **移除逆向工程残留**：删除了 `src/crypto.rs`、`src/proto.rs`、`src/ctrl.rs`、
+  `tests/vectors.json`。这些是从商业产品分析中产生的死代码（从未声明为模块），
+  保留会造成法律与伦理风险。
 
-- **新增：客户端可修改服务器地址，无需重新编译**
-  - Windows：托盘 →「服务器设置…」，配置持久化到 `config.json`
-  - Android：菜单 →「服务器设置」，含 TCP 连通性测试
-  - Linux：全局 `--server`、`VEYRA_SERVER` 环境变量、配置文件三级优先级
-- 修复断电后双实例抢占虚拟网卡导致「显示已入网但无 IP」（互斥量 + 窗口探测 + 会话自愈）
-- 降低杀软/沙箱误报：移除进程枚举、更新文件移出 `%TEMP%`
+### 新增
 
-### 文档
+- **`veyra-core` 共享 crate**：密钥派生、设备身份、认证、错误类型在三端共用一份实现，
+  避免行为漂移。含 71 个测试。
+- **端到端协议测试**（`core/tests/protocol_e2e.rs`，26 个测试）：覆盖双设备加入、
+  错误密码、重放、时间窗、篡改网络名/时间戳、公钥冒用、吊销与重新授权、
+  换服务器、畸形输入、身份持久化。
+- **服务端容量与限流**（全部可配置并校验）：
+  - `max_peers` / `max_devices_per_net` / `max_networks`：容量上限
+  - `max_packet_bytes`：超长 UDP 包在分配内存前丢弃
+  - `reg_per_min`：每来源 IP 每分钟注册上限，挡住注册风暴与密码爆破
+  - `max_conns_per_ip`：每 IP 的 TCP 回退连接上限，防止线程耗尽
+  - `relay_mbps_per_peer` / `relay_burst_s`：每设备独立令牌桶
+- **管理接口新增能力**：`revoke`（吊销）、`reauthorize`（解除吊销）、`devices`
+  （列出已登记设备及公钥与吊销状态）。此前只有 `ban`/`unban`，被吊销的设备
+  无法通过运维手段恢复。
+- **房主「踢出」同时吊销身份**：避免「换个设备码再来」的绕过路径。解封时同步解除吊销，
+  避免「已解封但仍连不上」的困惑。
+- **CI**：`.github/workflows/ci.yml` 构建 Linux（amd64/arm64）、Windows、Android，
+  运行 lint/clippy/test，打 tag 时自动发布产物并生成 `SHA256SUMS`。
+- **安全流水线**：`.github/workflows/security.yml` 运行 `cargo-audit`、
+  `cargo-deny`（许可证白名单 + 依赖来源限制）、`gitleaks`。
+- **部署交付物**：`Dockerfile`（多阶段、非 root、只读根文件系统、丢弃全部 capability、
+  tini 作为 PID 1）、`docker-compose.yml`（资源限制 + 日志轮转）、
+  systemd 单元（`veyra-server` / `veyra-client` / `veyra-supernode`）、
+  `install.sh`（强制 SHA256 校验、幂等、不覆盖已有配置）。
+- **SBOM**：`SBOM.spdx.json`（SPDX 2.3，102 个包、193 条关系，由 `cargo metadata` 生成）。
+- **文档**：`docs/zh-CN/` 新增 `ARCHITECTURE.md`、`SECURITY_MODEL.md`、`BUILD.md`、
+  `NETWORK_PROTOCOL.md`、`DOCKER_DEPLOY.md`、`RELEASE.md`、`TROUBLESHOOTING.md`、
+  `UNINSTALL.md`。
 
-- 新增 `docs/zh-CN/`：快速开始、服务端部署、客户端服务器配置、隐私政策、用户协议
+### 修复
 
-### 已知未完成
+- **`ClockSkew` 不再归类为可重试**。时钟偏差不会因为重试而消失；若归类为 `Retry`，
+  客户端会每 2 秒重试一次、永远失败，正是必须避免的无限重试。
+- **`veyra-client.service` 引用了不存在的子命令**：原来写的是 `veyra up --config ...`，
+  而 CLI 没有 `up` 子命令，服务根本无法启动。改为 `veyra join` 并参数化。
+- **`veyra-supernode.service` 不必要地以 root 运行**：服务端只需 UDP 7777（>1024），
+  改为 `User=veyra` 并加上完整的沙箱选项。
+- **`install.sh` 有语法损坏**：`case` 分支丢失缩进导致 `;;` 结构破坏，注释与下一行
+  粘连。已重写。
+- **`docker-compose.yml` 健康检查用 TCP 探测 UDP 端口**：`bash -c '</dev/tcp/...'`
+  对 UDP 端口无意义，且镜像里没有 bash。改为检查二进制可执行。
+- **`version.json` 列出了从未构建的产物**（i386、armv7、x86 Windows）并带有伪造的
+  SHA256。已改为只列出实际构建并校验过的产物。
+- 清除编译警告：未使用的 `c_ulong` 导入、未使用的 `route_hdr` 变量。
+- **TCP 回退监听跟随 `bind` 的主机地址**：此前固定绑定 `0.0.0.0`，
+  配置成 `127.0.0.1` 时仍会在所有接口上开放端口。
 
-见 `FINAL_1.0.0_REPORT.md`「未完成项」：密码学设备身份、Argon2id 协议升级、
-多节点高可用、UI 全面重做、CI 矩阵、代码签名。
+### 未完成
+
+明确**没有**在 1.0.0 中完成的项目（不在此列出为已完成）：
+
+- **Linux 二进制未产出**：本机无 Linux 交叉链接器（缺少 `cc`），无法链接。
+  CI 配置已就绪，需在 Linux 环境或 CI 上构建。**不提供伪造的预编译包。**
+- **Windows x86（32 位）未构建**：未安装 `i686-pc-windows-gnu` 目标。
+- **Android APK 使用 debug 签名**：正式分发前必须替换为发布签名。
+- **Windows exe 未做代码签名**：首次运行会触发 SmartScreen 警告。
+- **多节点高可用未实现**：配置项 `cluster` 存在但未被读取，单服务端故障即全网不可用。
+- **无前向保密**：`data_key` 由密码派生且长期不变。密码泄露 + 流量被录制 = 历史流量
+  可解密。实现前向保密需要引入临时密钥交换，属于协议级改动。
+- **无服务端身份验证**：客户端通过 `host:port` 连接，无法验证「这是我要连的那台服务器」。
+  DNS 劫持 + 伪造服务端可实施拒绝服务或收集设备码。
+- **控制面明文传输**：网络名、设备码、显示名以 JSON 明文发送。这些本就是给同网络
+  成员看的，但**不要在其中放敏感信息**。
+- **未上架应用商店**：Android 未发布到 Google Play，Docker 镜像未推送到 Docker Hub/GHCR。
+- **UI 未做全面重做**：Windows 仍为原生 Win32 控件，Android 仍为 Material 基础布局。
+  1.0.0 的重点是协议安全与服务端可自建，UI 保持功能可用。
+
+## 0.7.8 及更早
+
+早期版本未建立正式的更新日志。主要功能为：UDP 打洞、中继回落、TCP 回退、
+ChaCha20-Poly1305 数据面加密、虚拟 IP 分配、踢人/改名、Windows/Android/Linux 三端。

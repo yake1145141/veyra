@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>下载 Veyra v1.0.0 —— Windows 安装包与 Linux 一键安装命令</title>
-<meta name="description" content="下载 Veyra v1.0.0 虚拟局域网工具：Windows 10/11 安装包（64 位 / 32 位），Linux 一键安装（x86_64 / i386 / ARM64 / ARMv7，静态编译）。支持自动更新、UDP 打洞直连与 TCP 回退。">
+<meta name="description" content="下载 Veyra v1.0.0 虚拟局域网工具：Windows 10/11 绿色版（x64），Linux 一键安装（x86_64 / ARM64）。支持自动更新、UDP 打洞直连与 TCP 回退。">
 <meta name="keywords" content="Veyra下载,虚拟局域网下载,组网软件下载,Windows组网工具,Linux组网安装,ARM组网,ARM64">
 <link rel="canonical" href="https://veyra.axzt.top/download.html">
 <meta name="robots" content="index,follow">
@@ -20,7 +20,7 @@
   "@context":"https://schema.org",
   "@type":"DownloadAction",
   "name":"下载 Veyra v1.0.0",
-  "target":"https://veyra.axzt.top/download/Veyra-Setup-1.0.0-x64.exe",
+  "target":"https://veyra.axzt.top/download/veyra-win-x64.exe",
   "object":{
     "@type":"SoftwareApplication",
     "name":"Veyra",
@@ -52,18 +52,17 @@
     <div class="dl">
       <article class="card">
         <h3>Windows 64 位 <span class="badge">推荐</span></h3>
-        <p>Windows 10 / 11（x64）。安装包 2.8 MB，含卸载器与桌面快捷方式；装好后开机自启、最小化到托盘、下次自动重连。</p>
-        <p><a class="btn primary" href="https://veyra.axzt.top/download/Veyra-Setup-1.0.0-x64.exe" download>下载 Veyra-Setup-1.0.0-x64.exe</a></p>
-        <p style="margin-top:10px"><a class="btn" href="https://veyra.axzt.top/download/Veyra-Setup-1.0.0-x86.exe" download>32 位版本（x86）</a></p>
-        <p class="muted" style="font-size:13px;color:#64748b">首次安装需要管理员权限（创建虚拟网卡驱动）。不确定就选 64 位。</p>
+        <p>Windows 10 / 11（x64）。绿色版，含原生界面与托盘；装好后开机自启、最小化到托盘、下次自动重连。</p>
+        <p><a class="btn primary" href="https://veyra.axzt.top/download/veyra-win-x64.exe" download>下载 veyra-win-x64.exe</a></p>
+        <p class="muted" style="font-size:13px;color:#64748b">需要管理员权限（创建虚拟网卡）。同目录必须包含 <code>wintun.dll</code>。安装包未做代码签名，首次运行可能出现 SmartScreen 提示。</p>
       </article>
 
       <article class="card">
         <h3>Linux <span class="badge">一键安装</span></h3>
-        <p>自动识别架构与包管理器（apt / dnf / yum / pacman），安装依赖、加载 tun 模块、生成设备码。</p>
+        <p>自动识别架构与包管理器（apt / dnf / yum / pacman），安装依赖、加载 tun 模块、生成设备码。安装前会校验 SHA256。</p>
         <pre><code>curl -fsSL https://veyra.axzt.top/install.sh | sudo bash</code></pre>
-        <p>加入网络：</p>
-        <pre><code>veyra join --password 你的密码 你的网络名</code></pre>
+        <p>加入网络（网络名在前，密码用 <code>--password</code>）：</p>
+        <pre><code>veyra join 你的网络名 --password 你的密码 --supernode 你的服务器:7777</code></pre>
         <p>卸载：</p>
         <pre><code>curl -fsSL https://veyra.axzt.top/uninstall.sh | sudo bash</code></pre>
       </article>
@@ -71,8 +70,8 @@
       <article class="card">
       <h3>Android <span class="badge">新</span></h3>
       <p>Android 7.0 及以上，原生界面。安装后用系统 VPN 授权即可组网，与 Windows / Linux 端互通。</p>
-      <p><a class="btn primary" href="https://veyra.axzt.top/download/Veyra-android-1.0.0.apk" download>下载 Veyra-android-1.0.0.apk</a></p>
-      <p class="muted" style="font-size:13px;color:#64748b">6.2 MB · 支持 arm64-v8a / armeabi-v7a / x86_64 · 首次连接需允许「VPN 连接请求」</p>
+      <p><a class="btn primary" href="https://veyra.axzt.top/download/veyra-android-1.0.0.apk" download>下载 veyra-android-1.0.0.apk</a></p>
+      <p class="muted" style="font-size:13px;color:#64748b">6.8 MB · 支持 arm64-v8a / armeabi-v7a / x86_64 · 首次连接需允许「VPN 连接请求」· 当前为调试签名版本</p>
       </article>
     </div>
 
@@ -80,16 +79,13 @@
     <table>
       <thead><tr><th>平台</th><th>架构</th><th>权限</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td>Windows</td><td>x86_64</td><td>管理员</td><td><code>Veyra-Setup-1.0.0-x64.exe</code>，原生界面 + 托盘</td></tr>
-        <tr><td>Windows</td><td>i386（32 位）</td><td>管理员</td><td><code>Veyra-Setup-1.0.0-x86.exe</code></td></tr>
-        <tr><td>Android</td><td>arm64 / armv7 / x86_64</td><td>VPN 授权</td><td><code>Veyra-android-1.0.0.apk</code>，Android 7.0+</td></tr>
-        <tr><td>Linux</td><td>x86_64</td><td>root</td><td><code>veyra-linux-amd64</code>（静态）</td></tr>
-        <tr><td>Linux</td><td>i386</td><td>root</td><td><code>veyra-linux-i386</code>（静态）</td></tr>
-        <tr><td>Linux</td><td>ARM64 / aarch64</td><td>root</td><td><code>veyra-linux-arm64</code>（树莓派 4/5、ARM 云主机）</td></tr>
-        <tr><td>Linux</td><td>ARMv7 / armhf</td><td>root</td><td><code>veyra-linux-armv7</code>（树莓派 2/3、老 ARM 设备）</td></tr>
+        <tr><td>Windows</td><td>x86_64</td><td>管理员</td><td><code>veyra-win-x64.exe</code>，原生界面 + 托盘</td></tr>
+        <tr><td>Android</td><td>arm64 / armv7 / x86_64</td><td>VPN 授权</td><td><code>veyra-android-1.0.0.apk</code>，Android 7.0+</td></tr>
+        <tr><td>Linux</td><td>x86_64</td><td>root</td><td><code>veyra-linux-amd64</code>（需自行构建，见文档）</td></tr>
+        <tr><td>Linux</td><td>ARM64 / aarch64</td><td>root</td><td><code>veyra-linux-arm64</code>（需自行构建，见文档）</td></tr>
       </tbody>
     </table>
-    <p class="note">Linux 端全部是 <strong>musl 静态编译</strong>，不依赖 glibc 版本，Ubuntu / Debian / CentOS / Rocky / Alma / Fedora / Arch / Alpine 都能直接跑。安装脚本按 <code>uname -m</code> 自动选包。</p>
+    <p class="note">Linux 端为单一可执行文件，Ubuntu / Debian / CentOS / Rocky / Alma / Fedora / Arch / Alpine 均可运行（glibc 2.31+）。<strong>服务端与 Linux 客户端是同一个二进制</strong>，通过子命令区分（<code>veyra supernode</code> / <code>veyra join</code>）。</p>
 
     <h2 style="margin-top:44px">安装后怎么用</h2>
     <ol class="steps">

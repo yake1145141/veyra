@@ -1,10 +1,47 @@
-﻿/target/
+# ---------------------------------------------------------------- 构建产物
+/target/
 **/target/
 /android/build/
 /android/app/build/
 /android/.gradle/
+/android/.idea/
 /android/local.properties
 /dist/
 *.exe
 *.apk
+*.aab
 *.dll
+*.pdb
+*.so.tmp
+*.dSYM/
+
+# ---------------------------------------------------------------- 密钥与凭据
+# 绝不提交任何私钥或凭据
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+!deploy/certs/README.md
+.env
+*.env
+!deploy/*.env.example
+server.toml
+client.env
+device.json
+identity.bin
+
+# ---------------------------------------------------------------- 本地状态
+/data/
+*.sock
+*.log
+*.tmp
+
+# ---------------------------------------------------------------- 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+*.swp
+*~

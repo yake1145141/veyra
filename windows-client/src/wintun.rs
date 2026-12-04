@@ -275,21 +275,6 @@ impl Wintun {
         out
     }
 
-    /// 阻塞等待并取一个包（无包时返回 None）
-    pub fn recv(&self, wait_ms: u32) -> Option<Vec<u8>> {
-        unsafe {
-            WaitForSingleObject(self.event, wait_ms);
-            let mut size: u32 = 0;
-            let p = (self.f_recv)(self.session, &mut size);
-            if p.is_null() {
-                return None;
-            }
-            let v = std::slice::from_raw_parts(p, size as usize).to_vec();
-            (self.f_release)(self.session, p);
-            Some(v)
-        }
-    }
-
     /// 发送一个包；环满时短暂自旋重试，避免静默丢包引发 TCP 拥塞崩溃
     pub fn send(&self, pkt: &[u8]) -> bool {
         unsafe {

@@ -28,3 +28,11 @@ libc = "0.2"
 members = ["core", "windows-client"]
 # Android 核心是独立 crate（用 NDK 工具链交叉编译），不并入桌面工作区
 exclude = ["android/core"]
+
+# profile 必须声明在工作区根，写在成员 crate 里会被忽略
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

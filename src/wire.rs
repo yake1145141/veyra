@@ -17,11 +17,22 @@ pub const ROUTE_MAGIC: &[u8; 2] = b"RR";
 pub const VER: u8 = 1;
 
 pub const KIND_DATA: u8 = 1;
+/// 保留：协议早期用于握手，当前由控制面 JSON 承担。
+/// 保留常量是为了不与既有部署的帧编号冲突，不删除。
+#[allow(dead_code)]
 pub const KIND_HELLO: u8 = 2;
 
 pub const HEADER_LEN: usize = 2 + 1 + 1 + 4 + 12;
 pub const TAG_LEN: usize = 16;
+/// 单个帧的最大长度。
+///
+/// 服务端默认按 `max_packet_bytes = 2048` 丢弃超长 UDP 包，所以发送端必须在
+/// 加密前就拒绝超限的明文——否则包会被对端或服务端静默丢弃，表现为
+/// 「大包丢失但小包正常」这种极难排查的故障。
 pub const MAX_FRAME: usize = 2048;
+
+/// 明文负载上限：总帧长减去头部（20 字节）与认证标签（16 字节）。
+pub const MAX_PAYLOAD: usize = MAX_FRAME - HEADER_LEN - TAG_LEN;
 
 #[derive(Debug, Clone)]
 pub struct Frame {
@@ -31,6 +42,14 @@ pub struct Frame {
 }
 
 pub fn seal(kind: u8, src: u32, psk: &[u8; 32], body: &[u8]) -> Result<Vec<u8>> {
+    // 超限直接报错，而不是生成一个注定被丢弃的包
+    if body.len() > MAX_PAYLOAD {
+        return Err(anyhow!(
+            "负载 {} 字节超过单帧上限 {} 字节（请调小 MTU）",
+            body.len(),
+            MAX_PAYLOAD
+        ));
+    }
     let cipher = ChaCha20Poly1305::new(Key::from_slice(psk));
     let mut nonce_bytes = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut nonce_bytes);
@@ -88,12 +107,19 @@ pub fn parse_route(buf: &[u8]) -> Option<(u32, &[u8])> {
 pub fn is_broadcast_or_multicast(mac: &[u8]) -> bool {
     mac.len() >= 6 && (mac[0] & 0x01) != 0
 }
+/// 保留：独立打洞帧。当前直连探测复用 `KIND_PING`（见 client.rs），
+/// 该常量与 `punch()` 暂未接入主路径。保留是为了不与既有帧编号冲突。
+#[allow(dead_code)]
 pub const KIND_PUNCH: u8 = 3;
 pub const KIND_PING: u8 = 6;
 pub const KIND_PONG: u8 = 7;
+/// 保留：回显帧，当前未使用。
+#[allow(dead_code)]
 pub const KIND_ECHO: u8 = 4;
 
-/// 打洞包：密封的空负载（带 src id，接收方据此确认直连可用）
+/// 打洞包：密封的空负载（带 src id，接收方据此确认直连可用）。
+/// 当前未接入主路径，见 `KIND_PUNCH` 的说明。
+#[allow(dead_code)]
 pub fn punch(psk: &[u8; 32], src: u32) -> Vec<u8> {
     seal(KIND_PUNCH, src, psk, b"").unwrap_or_default()
 }
@@ -261,3 +287,98 @@ pub fn iface_mac(ifname: &str) -> Option<[u8; 6]> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn psk() -> [u8; 32] {
+        [7u8; 32]
+    }
+
+    #[test]
+    fn 封包与解包可往返() {
+        let body = b"hello veyra".to_vec();
+        let sealed = seal(KIND_DATA, 42, &psk(), &body).expect("seal 应成功");
+        let f = open(&psk(), &sealed).expect("open 应成功");
+        assert_eq!(f.kind, KIND_DATA);
+        assert_eq!(f.src, 42);
+        assert_eq!(f.body, body);
+    }
+
+    #[test]
+    fn 错误的密钥无法解包() {
+        let sealed = seal(KIND_DATA, 1, &psk(), b"secret").expect("seal 应成功");
+        let mut wrong = psk();
+        wrong[0] ^= 0xFF;
+        assert!(open(&wrong, &sealed).is_none(), "错误密钥必须解不开");
+    }
+
+    #[test]
+    fn 篡改密文会被认证标签拒绝() {
+        let mut sealed = seal(KIND_DATA, 1, &psk(), b"secret").expect("seal 应成功");
+        let last = sealed.len() - 1;
+        sealed[last] ^= 0x01;
+        assert!(open(&psk(), &sealed).is_none(), "篡改必须被检测到");
+    }
+
+    #[test]
+    fn 篡改帧类型会被_aad_拒绝() {
+        let mut sealed = seal(KIND_DATA, 1, &psk(), b"secret").expect("seal 应成功");
+        // kind 在头部第 4 字节（MAGIC 2 + VER 1）
+        sealed[3] = KIND_DATA_L3;
+        assert!(open(&psk(), &sealed).is_none(), "AAD 绑定 kind，改类型必须失败");
+    }
+
+    #[test]
+    fn 篡改来源_id_会被_aad_拒绝() {
+        let mut sealed = seal(KIND_DATA, 1, &psk(), b"secret").expect("seal 应成功");
+        sealed[4] ^= 0xFF;
+        assert!(open(&psk(), &sealed).is_none(), "AAD 绑定 src，改来源必须失败");
+    }
+
+    #[test]
+    fn 超长负载在发送端就被拒绝() {
+        // 刚好等于上限：应成功
+        let ok = vec![0u8; MAX_PAYLOAD];
+        assert!(seal(KIND_DATA, 1, &psk(), &ok).is_ok(), "上限内应成功");
+
+        // 超过一字节：应失败，而不是生成注定被丢弃的包
+        let too_big = vec![0u8; MAX_PAYLOAD + 1];
+        let err = seal(KIND_DATA, 1, &psk(), &too_big);
+        assert!(err.is_err(), "超限必须报错，不能静默生成包");
+    }
+
+    #[test]
+    fn 帧长常量自洽() {
+        assert_eq!(MAX_FRAME, HEADER_LEN + MAX_PAYLOAD + TAG_LEN);
+        assert_eq!(HEADER_LEN, 20);
+        assert_eq!(TAG_LEN, 16);
+    }
+
+    #[test]
+    fn 过短的包被安全拒绝() {
+        assert!(open(&psk(), b"").is_none());
+        assert!(open(&psk(), b"RV").is_none());
+        assert!(open(&psk(), &[0u8; HEADER_LEN + TAG_LEN - 1]).is_none());
+    }
+
+    #[test]
+    fn 错误魔数被拒绝() {
+        let mut sealed = seal(KIND_DATA, 1, &psk(), b"x").expect("seal 应成功");
+        sealed[0] = b'X';
+        assert!(open(&psk(), &sealed).is_none());
+    }
+
+    #[test]
+    fn 每次加密的_nonce_不同() {
+        let a = seal(KIND_DATA, 1, &psk(), b"same").expect("seal 应成功");
+        let b = seal(KIND_DATA, 1, &psk(), b"same").expect("seal 应成功");
+        // 相同明文 + 相同密钥，密文必须不同（nonce 随机）
+        assert_ne!(a, b, "nonce 必须每次随机，否则 ChaCha20-Poly1305 会被攻破");
+        // nonce 位于 [8..20]，两次必须不同
+        assert_ne!(&a[8..20], &b[8..20], "nonce 不得重复");
+    }
+}
+
+

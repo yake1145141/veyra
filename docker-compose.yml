@@ -43,8 +43,12 @@ services:
       - no-new-privileges:true
     read_only: true
     tmpfs:
-      # 根文件系统只读，只给 /tmp 写权限
+      # 根文件系统只读，只给必要目录写权限。
+      # /tmp 供临时文件。
       - /tmp:size=16m,mode=1777
+      # /run 必须可写：管理接口 socket 默认在 /run/veyra-admin.sock。
+      # 少了这一条，服务端会因绑定失败而**静默失去管理能力**。
+      - /run:size=1m,mode=0755
     cap_drop:
       - ALL
 

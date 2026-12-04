@@ -524,7 +524,7 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                 p.ping_seq = seq;
                 let body = seq.to_be_bytes().to_vec();
                 if let Ok(sealed) = wire::seal(wire::KIND_PING, my_id.max(1), &psk, &body) {
-                    // 先试局域网地址（同网可直连，等价 Radmin 的"本地直连"）
+                    // 先试局域网地址（同网段可直连，不经过服务端）
                     for la in &p.locals {
                         let _ = udp.send_to(&sealed, *la);
                     }
@@ -561,6 +561,28 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                             targets.push((id, wire::KIND_DATA_L3, buf[..n].to_vec()));
                         }
                     } else {
+                        // L2 模式：先处理 ARP 请求。
+                        //
+                        // 对端在 L3 模式下没有真实以太网地址，本机内核为了给对端
+                        // VIP 发包会先发 ARP 请求。如果没有代理应答，ARP 永远解析
+                        // 不出来，L2 ↔ L3 就完全不通（表现为 ping 超时、TCP 卡在
+                        // 握手前）。这里由我们替对端回答，把对端 VIP 映射到一个
+                        // 合成 MAC，后续数据帧就能按 mac_table 正常投递。
+                        if let Some((smac, _sip, tip)) = wire::parse_arp_request(&buf[..n]) {
+                            let tip_str = format!("{}.{}.{}.{}", tip[0], tip[1], tip[2], tip[3]);
+                            if let Some(owner) = peers.values().find(|p| p.vip == tip_str) {
+                                let reply_mac = wire::synthetic_mac(owner.id);
+                                let my_mac =
+                                    wire::iface_mac(&dev.name).unwrap_or([2, 0, 0, 0, 0, 1]);
+                                let reply = wire::arp_reply(
+                                    my_mac, reply_mac, tip, smac, _sip,
+                                );
+                                let _ = dev.send_frame(&reply);
+                                // 记住映射，之后发往该 MAC 的帧直接走隧道
+                                mac_table.insert(reply_mac, owner.id);
+                                continue;
+                            }
+                        }
                         let dst = mac6(&buf, 0);
                         let flood = wire::is_broadcast_or_multicast(&dst);
                         if flood {

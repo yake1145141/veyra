@@ -124,14 +124,3 @@ pub fn add_addr(ifname: &str, cidr: &str) -> Result<()> {
     let _ = Command::new("ip").args(["addr", "add", cidr, "dev", ifname]).status();
     Ok(())
 }
-
-pub fn configure(ifname: &str, addr: &str, prefix: u8, mtu: u16) -> Result<()> {
-    let _ = Command::new("ip").args(["link", "set", "dev", ifname, "mtu", &mtu.to_string()]).status();
-    let _ = Command::new("ip").args(["addr", "add", &format!("{addr}/{prefix}"), "dev", ifname]).status();
-    let st = Command::new("ip").args(["link", "set", "dev", ifname, "up"]).status()
-        .context("ip link set up 失败")?;
-    if !st.success() {
-        bail!("ip link set up 返回非零");
-    }
-    Ok(())
-}

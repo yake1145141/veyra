@@ -1,273 +1,262 @@
-# Veyra 使用手册
+# Veyra 运维手册
 
-## 一、下载 / 安装
+本文面向部署和运维 Veyra 服务端的人。日常使用请先看
+[QUICK_START.md](docs/zh-CN/QUICK_START.md)。
+
+## 一、安装
+
+### 服务端
+
+```bash
+curl -fsSL https://你的域名/install.sh | sudo bash
+sudo systemctl enable --now veyra-server
+```
+
+脚本会校验 SHA256、创建 `veyra` 系统用户、生成配置（已存在则不覆盖）、
+安装 systemd 单元。
+
+### 客户端
 
 | 平台 | 方式 |
-|---|---|
-| Windows | 下载并运行 `http://150.242.246.20/Veyra-Setup-0.6.0.exe`（管理员安装，自动创建虚拟网卡驱动目录） |
-| Linux | 一行命令：`curl -fsSL http://150.242.246.20/install.sh \| sudo bash` |
-| Linux 卸载 | `curl -fsSL http://150.242.246.20/uninstall.sh \| sudo bash` |
+|------|------|
+| Linux | 同上，加 `--client` 参数 |
+| Windows | 下载 `veyra-win-x64.exe`，放在含 `wintun.dll` 的目录，以管理员运行 |
+| Android | 安装 APK |
 
-Linux 安装脚本会自动识别 apt / dnf / yum / pacman，安装 iproute2、加载 tun 模块、生成设备码，并带上 systemd 单元模板。
+详见 [docs/zh-CN/BUILD.md](docs/zh-CN/BUILD.md)（从源码构建）与
+[docs/zh-CN/DOCKER_DEPLOY.md](docs/zh-CN/DOCKER_DEPLOY.md)（Docker）。
 
-## 二、怎么用（和 Radmin 一样的逻辑）
+## 二、基本概念
 
-1. 打开 Veyra → 填 **网络名** + **网络密码** → 「创建 / 加入网络」
+1. 填 **网络名** + **网络密码** → 创建或加入网络
 2. 第一个用这个名字+密码进来的人自动成为 **房主**
-3. 其他人用 **同样的网络名 + 密码** 加入即可互相看到、互相 ping
-4. 每个人都自动分到一个 **100.64.0.x** 虚拟 IP，并且 **设备码**(VY-XXXX-XXXX) 与 IP 长期绑定
-5. 房主可以在对端列表右键 →「踢出网络」；被踢的人会立即断开且无法再用同一设备码进入
+3. 其他人用**同样的网络名 + 密码**加入即可互相看到、互相 ping
+4. 每人自动分到 `100.64.X.Y` 虚拟 IP，与**设备码**（`VY-XXXX-XXXX`）长期绑定
+5. 房主可「踢出网络」；1.0.0 起踢出会**同时吊销设备身份**，换设备码也无法绕回
 
-**链路**：默认打洞直连（列表里显示"直连"）；打洞不通自动走中继（显示"中继"，服务器限速 20 Mbps）。
+**链路选择**：默认尝试打洞直连（界面显示「直连」）；打洞不通自动走中继
+（显示「中继」，受 `relay_mbps` 限速）。
 
-## 三、Windows 界面
+## 三、Windows 客户端
 
 ```
-┌────────────────────────────────────────────────┐
-│ Veyra   设备码：VY-XXXX-XXXX   名字：DESKTOP  [改名] │
-├────────────────────────────────────────────────┤
-│ 网络：mynet   我的虚拟 IP：100.64.0.3  我是房主  [断开] │
-│ 网络中的设备：2                                  │
-│  虚拟 IP       名字      设备码      延迟   链路  身份  │
-│  100.64.0.2   nodeA    VY-AAAA-1111  12 ms  直连  成员 │
-│  100.64.0.4   laptop   VY-BBBB-2222  43 ms  中继  成员 │
-└────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│ Veyra   设备码：VY-XXXX-XXXX   名字：DESKTOP  [改名]       │
+├──────────────────────────────────────────────────────────┤
+│ 网络：mynet   我的虚拟 IP：100.64.0.3   我是房主   [断开]  │
+│ 网络中的设备：2                                            │
+│  虚拟 IP      名字     设备码        延迟   链路   身份    │
+│  100.64.0.2  nodeA   VY-AAAA-1111  12 ms  直连   成员     │
+│  100.64.0.4  laptop  VY-BBBB-2222  43 ms  中继   成员     │
+└──────────────────────────────────────────────────────────┘
 右键某个 IP：复制 IP / 测延迟 / 踢出网络（仅房主）
 ```
 
-- 无控制台窗口（GUI 程序）
-- 首次运行自动生成设备码，保存在 `%APPDATA%\Veyra\config.json`
-- 启动参数（自动化用）：`veyra-win.exe --net 网络名 --pass 密码 --server IP:7777`
+* 无控制台窗口（GUI 程序）
+* 设备身份保存在 `%APPDATA%\Veyra\identity.bin`（DPAPI 加密，绑定当前用户账户）
+* 配置保存在 `%APPDATA%\Veyra\config.json`
+* 服务器地址在「服务器设置」里改，**不需要重新编译**
+* 启动参数（自动化用）：`veyra-win.exe --net 网络名 --pass 密码 --server IP:7777`
 
-## 四、Linux 命令
+## 四、Linux 客户端命令
 
 ```bash
 veyra                                       # 帮助
 veyra join <网络名> --password <密码>        # 创建/加入网络（默认三层 L3）
 veyra join <网络名> --password <密码> --l2   # 二层模式（广播/ARP 更完整）
-veyra status                                # 我的设备码/IP/是否房主 + 对端表
+veyra status                                # 设备码/IP/是否房主 + 对端表
 veyra peers                                 # 只列对端
 veyra ping 100.64.0.4                       # 测某台设备延迟
-veyra kick VY-AAAA-1111                     # 房主踢人
+veyra kick VY-AAAA-1111                     # 房主踢人（同时吊销）
+veyra unban VY-AAAA-1111                    # 房主解封（同时解除吊销）
 veyra rename 我的电脑                        # 改自己的名字
 veyra device                                # 查看本机设备码
+veyra leave                                 # 退出网络
+veyra cleanup                               # 清理残留网卡与 socket
+veyra selftest                              # 协议自检
 ```
 
-后台常驻：
+后台常驻（systemd）：
 
 ```bash
-printf 'VEYRA_NET=网络名\nVEYRA_PASS=密码\n' > /etc/veyra/node.conf
-systemctl enable --now veyra-node
+sudo cp deploy/veyra-client.service /etc/systemd/system/
+# 编辑 /etc/veyra/client.env 填入网络名、密码、服务器地址
+sudo systemctl enable --now veyra-client
 ```
 
-## 五、服务器端（总控）
+## 五、服务端配置
 
-| 项 | 值 |
+配置文件默认 `/etc/veyra/server.toml`，完整示例见 `veyra-server.example.toml`。
+
+```toml
+bind = "0.0.0.0:7777"
+tcp_fallback = true
+state_dir = "/var/lib/veyra"
+
+relay_mbps = 20.0            # 全局中继限速，0 = 只做信令
+relay_mbps_per_peer = 0.0    # 每设备独立限速，0 = 用全局值
+relay_burst_s = 0.1          # 令牌桶容量（秒）
+
+metrics_bind = "127.0.0.1:9177"          # 仅本机
+admin_socket = "/run/veyra-admin.sock"   # 仅本机
+
+peer_idle_s = 15
+max_peers = 10000
+max_devices_per_net = 253
+max_networks = 65536
+max_packet_bytes = 2048
+reg_per_min = 120
+max_conns_per_ip = 64
+log_level = "info"
+```
+
+配置写错会**拒绝启动并指出字段名**，不会静默使用默认值。
+
+优先级：命令行参数 > 配置文件 > 内置默认。
+
+## 六、防火墙
+
+**必须放通 UDP。**
+
+```bash
+sudo ufw allow 7777/udp
+sudo ufw allow 7777/tcp     # 可选，UDP 被封锁时的回退
+```
+
+云厂商安全组同样要单独放通 `7777/udp`。
+
+**不要暴露** `9177`（指标）与管理 socket。它们默认只绑本机。
+
+⚠️ Caddy / Nginx 只能代理 HTTP（官网、下载页）。**组网端口 7777/udp 必须直接暴露**，
+不能用 HTTP 反代代替。
+
+## 七、状态查看与日志
+
+```bash
+systemctl status veyra-server
+journalctl -u veyra-server -f
+curl -s 127.0.0.1:9177/metrics | python3 -m json.tool
+```
+
+指标字段：
+
+```json
+{"networks":3,"peers":12,"relayed":1048576,"dropped_rate":42,
+ "regs":8801,"rejected":3,"uptime_s":86400}
+```
+
+`rejected` 持续增长可能意味着有人在爆破网络密码。
+
+## 八、管理接口
+
+Unix socket `/run/veyra-admin.sock`，权限 `0600`，一行一个 JSON：
+
+```bash
+SOCK=/run/veyra-admin.sock
+
+echo '{"cmd":"nets"}'      | sudo socat - UNIX-CONNECT:$SOCK   # 网络与在线设备
+echo '{"cmd":"devices","net":"mynet"}' | sudo socat - UNIX-CONNECT:$SOCK
+echo '{"cmd":"revoke","net":"mynet","device":"VY-XXXX-XXXX"}' | sudo socat - UNIX-CONNECT:$SOCK
+echo '{"cmd":"reauthorize","net":"mynet","device":"VY-XXXX-XXXX"}' | sudo socat - UNIX-CONNECT:$SOCK
+echo '{"cmd":"ban","net":"mynet","device":"VY-XXXX-XXXX"}'   | sudo socat - UNIX-CONNECT:$SOCK
+echo '{"cmd":"unban","net":"mynet","device":"VY-XXXX-XXXX"}' | sudo socat - UNIX-CONNECT:$SOCK
+```
+
+也可以用 CLI 封装：
+
+```bash
+sudo veyra admin nets
+sudo veyra admin devices --net mynet
+sudo veyra admin revoke --net mynet --device VY-XXXX-XXXX
+```
+
+**吊销 vs 封禁**：
+
+* **封禁（ban）**：按设备码。换身份即可回来。
+* **吊销（revoke）**：按 Ed25519 公钥。必须房主重新授权，绕不过去。用于设备丢失。
+
+## 九、密钥与安全
+
+* 数据面 ChaCha20-Poly1305，每帧随机 nonce，AAD 绑定 `kind || 源节点ID`
+* 服务端**只保存 `verify_key`**，没有 `data_key`，看不到明文
+* 设备身份为 Ed25519，注册报文签名覆盖网络名、设备码、公钥、时间戳、nonce
+* 私钥存储：Windows 用 DPAPI、Android 用 Keystore、Linux 用 `0600` 文件
+
+⚠️ **Linux 上私钥没有系统级保护**，能读该文件的进程都能冒充这台设备。
+建议：专用账号运行、全盘加密。
+
+完整说明见 [docs/zh-CN/SECURITY_MODEL.md](docs/zh-CN/SECURITY_MODEL.md)。
+
+## 十、备份与恢复
+
+只需备份状态目录：
+
+```bash
+sudo tar czf veyra-state-$(date +%F).tar.gz -C /var/lib veyra
+# 恢复：停服务 → 解压回 /var/lib → 启动
+```
+
+⚠️ 状态目录含各网络的 `verify_key`。**备份文件必须加密保存。**
+
+## 十一、升级
+
+```bash
+sudo tar czf /root/veyra-state-$(date +%F).tar.gz -C /var/lib veyra
+sudo systemctl stop veyra-server
+sudo install -m 0755 veyra-linux-amd64 /usr/local/bin/veyra
+sudo systemctl start veyra-server
+```
+
+状态格式向前兼容，不需要迁移数据。
+
+⚠️ **1.0.0 是破坏性更新**：协议从 v1 升到 v2，0.7.8 客户端会收到
+`upgrade_required` 并停止重试。**先升级服务端，再逐个升级客户端。**
+
+## 十二、排障
+
+### 客户端连不上
+
+1. `systemctl status veyra-server` 是否 active
+2. 服务器本机 `ss -lunp | grep 7777` 是否在监听
+3. 从客户端 `nc -u <服务器IP> 7777` 是否通（很多云厂商安全组默认全封）
+4. 客户端配置的服务器地址是否与本机一致
+5. 服务端日志里有没有 `rejected`（密码错误会表现为注册被拒）
+
+### 能连上但看不到其他人
+
+最可能是 **UDP 没放通**。或服务端 `relay_mbps = 0`（只做信令，不转发数据）。
+
+### 一直显示「正在连接」
+
+检查系统时钟。服务端只接受 ±120 秒内的时间戳，偏差过大会被拒（`clock_skew`）。
+
+```bash
+sudo timedatectl set-ntp true
+```
+
+### `TUNSETIFF 失败 / Device or resource busy`
+
+上一个实例没退干净：
+
+```bash
+sudo veyra cleanup
+sudo ip link del veyra0
+```
+
+完整排障见 [docs/zh-CN/TROUBLESHOOTING.md](docs/zh-CN/TROUBLESHOOTING.md)。
+
+## 十三、支持架构
+
+| `uname -m` | 产物 |
 |---|---|
-| 地址 | `150.242.246.20:7777`（UDP + TCP） |
-| 服务 | `veyra-supernode`（systemd） |
-| 下载站 | `veyra-files`（80 端口，`/srv/veyra`） |
-| 指标 | `http://150.242.246.20:9177/metrics` |
-| 网络状态 | `/var/lib/veyra/state.json`（网络、房主、封禁名单、设备↔IP 绑定） |
+| `x86_64` / `amd64` | `veyra-linux-amd64` |
+| `aarch64` / `arm64` | `veyra-linux-arm64` |
+| `i386` / `i686` | ⚠️ 未提供预编译包 |
+| `armv7l` / `armv6l` / `armhf` | ⚠️ 未提供预编译包 |
 
-```bash
-systemctl status veyra-supernode veyra-files
-journalctl -u veyra-supernode -f
-curl -s 127.0.0.1:9177/metrics
-```
+32 位目标未在 CI 中验证，因此**不宣称支持**。构建方法见
+[docs/zh-CN/BUILD.md](docs/zh-CN/BUILD.md)。
 
-启动参数：`--relay-mbps 20`（中继限速）、`--state-dir /var/lib/veyra`。
+## 十四、卸载
 
-## 六、密钥与安全
-
-- 数据面加密密钥 = `sha256("veyra-data" ‖ 密码 ‖ 网络名)`，**服务器不保存密码**，只保存
-  校验值 `sha256("veyra-auth" ‖ 密码 ‖ 网络名)`，因此服务器无法解密流量
-- 换密码 = 换密钥：老成员必须用新密码重新加入
-- 房主踢人 = 该网络内永久封禁该设备码
-
-## 七、排障
-
-| 现象 | 处理 |
-|---|---|
-| 加不进网络，提示"网络密码错误" | 网络名/密码不一致；注意大小写 |
-| 提示"你已被房主移出该网络" | 找房主解除（当前版本需重建网络名或房主重新拉群） |
-| 列表里一直是"中继" | 双方 NAT 都较严格；中继可用但限速 20 Mbps |
-| 连上但没有 IP | 检查防火墙是否放通 UDP 7777 出站；Windows 首次安装驱动后建议重开程序 |
-| Windows 中文显示方块 | 已在 0.6.0 修复（加载系统微软雅黑/黑体），若仍异常请反馈 |
-## 八、封禁与解封（v0.6.1）
-
-被房主踢出的设备会进入该网络的**封禁名单**，再连接会提示「你已被房主移出该网络」。
-
-**房主解封**
-- Windows：界面里「已封禁的设备」那一行，点「解封 VY-XXXX-XXXX」
-- Linux：`veyra unban VY-XXXX-XXXX`（本机需已连在同一个网络里）
-
-**服务器管理员解封**（房主不在线也能操作，需在服务器本机 root）
-```bash
-veyra admin nets                      # 看所有网络/房主/封禁
-veyra admin bans yake114514           # 看某个网络的封禁名单
-veyra admin unban yake114514 VY-PUZG-DBQR
-veyra admin ban   yake114514 VY-XXXX-XXXX
-```
-`veyra admin` 走本机 socket `/run/veyra-admin.sock`（权限 600，仅 root）。
-## 九、多网络（v0.6.2）
-
-一台机器可以**同时加入多个网络**，每个网络独立网段、独立虚拟 IP，互不冲突。
-
-- 服务端按网络自动分配 `100.64.X.0/24`（X 从 0 起，状态存 `/var/lib/veyra/state.json`）
-- Windows：左侧「网络」列表，点「＋ 加入网络」再填一个网络名+密码即可并存；
-  每个网络有独立的虚拟网卡（Veyra0、Veyra1…）与虚拟 IP
-- Linux：每次 `veyra join` 自动占一个槽位（网卡 `veyra0/veyra1…`、端口 `7778+N`），
-  `veyra status` 会把所有网络一起列出来；对某个网络操作时用 `VEYRA_SOCK=/run/veyra-N.sock`
-
-服务器地址已**内置**（`150.242.246.20:7777`），客户端界面不再显示、也无法修改。
-## 十、后台运行（v0.6.3）
-
-`veyra join` 现在**默认后台运行**：拿到虚拟 IP 后立刻返回命令行，进程常驻。
-
-```
-$ veyra join --password yake114514 yake114514
-✅ 已加入网络 yake114514
-   虚拟 IP : 100.64.2.4
-   设备码  : VY-72YD-MFV3
-   槽位    : 0（后台运行，日志 /var/log/veyra-0.log）
-   退出网络: veyra leave yake114514
-```
-
-- 每个网络一个后台进程（槽位 0/1/…），日志 `var/log/veyra-<槽位>.log`
-- `veyra status` 列出全部网络；`veyra leave [网络名]` 退出
-- 调试要看实时输出：`veyra join ... --foreground`
-- 开机自启用 systemd（安装脚本已生成模板，内含 `--foreground`）：
-  ```bash
-  printf 'VEYRA_NET=网络名\nVEYRA_PASS=密码\n' > /etc/veyra/node.conf
-  systemctl enable --now veyra-node
-  ```
-- 密码错误/网络不存在会立刻报错退出，不会在后台空转
-## 十一、常见错误：`TUNSETIFF 失败 / Device or resource busy`
-
-说明 `veyra0` 这类虚拟网卡被别的进程占着了（通常是之前某个实例没退干净）。
-
-现在客户端会**自动换名**（veyra0 占用 → 自动用 veyra1…veyra9），一般无需干预。
-如果还想彻底清理：
-
-```bash
-veyra cleanup      # 退出所有网络 + 删除遗留网卡和 socket（不影响服务器上的 supernode）
-```
-
-对应日志：`/var/log/veyra-<槽位>.log`。
-## 十二、多网络下的命令用法（v0.6.4）
-
-同时加入多个网络时，除 `status` 外的命令需要指定操作哪个网络：
-
-```bash
-veyra status                      # 列出所有网络（不需要参数）
-veyra peers  --net 网络名
-veyra ping 100.64.x.y --net 网络名
-veyra rename 新名字 --net 网络名
-veyra kick  VY-XXXX-XXXX --net 网络名
-veyra unban VY-XXXX-XXXX --net 网络名
-veyra leave  [网络名]             # 不带参数退出全部
-```
-
-只有**一个**网络在运行时，这些命令会自动定位，不用加 `--net`。
-## 十三、支持架构（v0.7.3 起）
-
-| 平台 | 架构 | 安装包 / 二进制 |
-|---|---|---|
-| Windows | x86_64 | `Veyra-Setup-0.7.3.exe` |
-| Windows | i386（32 位） | `Veyra-Setup-0.7.3-x86.exe` |
-| Linux | x86_64 | `veyra-linux-amd64` |
-| Linux | i386 | `veyra-linux-i386` |
-| Linux | arm64 (aarch64) | `veyra-linux-arm64` |
-| Linux | armv7 (armhf) | `veyra-linux-armv7` |
-
-Linux 端全部是 **musl 静态编译**，不依赖 glibc 版本，任何发行版（含 Alpine、老版本 CentOS）都能直接跑。
-安装脚本按 `uname -m` 自动选择：
-
-```
-x86_64 / amd64            → veyra-linux-amd64
-i386 / i686 / x86         → veyra-linux-i386
-aarch64 / arm64           → veyra-linux-arm64
-armv7l / armv6l / armhf   → veyra-linux-armv7
-```
-## 十四、总服务器（150.242.246.20）基础设施
-
-### 服务清单
-
-| 服务 | 作用 | 端口 |
-|---|---|---|
-| `caddy` | 官网 + 下载站（自动 HTTPS/HTTP3） | 80 / 443 |
-| `veyra-supernode` | 会合 + 中继 | 7777 tcp+udp |
-| `veyra-admin-ip` | 管理员 IP 变更 → 自动更新 SSH 白名单 | 8787 |
-| `metrics`（supernode 内置） | 运行指标，仅本机可读 | 9177 |
-
-站点根目录 `/srv/veyra/www`，证书 `/etc/caddy/certs/`（`*.axzt.top` 通配符，Let's Encrypt）。
-
-### 防火墙（ufw）
-
-```
-状态：active，默认拒绝入站、允许出站
-放行：
-  80/tcp、443/tcp            官网
-  7777/tcp、7777/udp         Veyra 会合/中继
-  8787/tcp                   管理员 IP 上报（token 保护）
-  65534/tcp  ← 仅管理员 IP    SSH
-  9177/tcp   ← 仅 127.0.0.1   指标
-```
-
-改规则后务必确认新连接仍能登录：
-
-```bash
-ufw status numbered
-veyra-admin-ip status
-```
-
-### 管理员 IP 自动更新（SSH 白名单）
-
-由两部分组成：
-
-| 组件 | 跑在哪 | 作用 |
-|---|---|---|
-| `veyra-ssh-guard` | **管理员本机**（Linux，systemd 常驻） | 每 60 秒问服务器"你看到的我是哪个 IP"，变化就立刻上报 |
-| `veyra-admin-ip` | 总服务器（systemd 常驻） | 接收上报，改 ufw 里 SSH 端口的放行 IP |
-
-**为什么必须在本机跑**：公网 IP 只有"从外面看"才准确。本机自测拿到的是内网地址
-（NAT 后面就是 192.168.x.x），所以由服务器回传它看到的源 IP，再据此放行。
-
-**安装（管理员本机，一次性）**：
-
-```bash
-# 1) 拿到服务器上的 token
-ssh -p 65534 root@150.242.246.20 'veyra-admin-ip token'
-
-# 2) 在本机配置并安装
-curl -fsSL https://veyra.axzt.top/download/veyra-ssh-guard -o /usr/local/bin/veyra-ssh-guard
-chmod +x /usr/local/bin/veyra-ssh-guard
-sudo veyra-ssh-guard init --server http://150.242.246.20:8787 --token <TOKEN>
-sudo veyra-ssh-guard install      # 注册 systemd 并开机自启
-
-# 3) 查看
-veyra-ssh-guard status
-journalctl -u veyra-ssh-guard -f
-```
-
-**安全设计**：
-
-- 服务端只认 **TCP 连接的真实源 IP**，忽略 `X-Forwarded-For` 等可伪造头
-- 删除旧 IP 规则前检查该 IP 是否仍有活动 SSH 连接，有则跳过 —— 不会踢掉当前会话
-- 最多同时保留 3 个 IP（换网络时会自动淘汰最旧的）
-- **兜底**：即使守护没跑，任何一次成功 SSH 登录也会被服务器的日志扫描自动加入白名单 —— 永不自锁
-- 换电脑/换网络：在新设备上跑一次 `veyra-ssh-guard once`（或访问上报地址）即可恢复
-
-**服务器侧常用命令**：
-
-```bash
-veyra-admin-ip status              # 白名单/ufw 现状
-veyra-admin-ip set 1.2.3.4         # 手动放行
-veyra-admin-ip token [--rotate]    # 查看/轮换 token
-```
-
-### 证书续期
-
-当前用静态证书（有效期至 2027-01-24）。`veyra.axzt.top` 的 DNS 指向本机后，
-可把 Caddyfile 里的 `tls` 行删掉改为自动 ACME（Caddy 会自动申请并续期），然后 `systemctl reload caddy`。
+见 [docs/zh-CN/UNINSTALL.md](docs/zh-CN/UNINSTALL.md)。

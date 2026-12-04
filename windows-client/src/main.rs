@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -41,7 +40,6 @@ const ID_LEAVE: usize = 1006;
 const ID_LIST: usize = 1007;
 const ID_STATUS: usize = 1008;
 const ID_LBL_DEV: usize = 1009;
-const ID_LBL_NAME: usize = 1010;
 // 右键菜单
 const IDM_COPY: usize = 2001;
 const IDM_PING: usize = 2002;
@@ -478,10 +476,6 @@ unsafe fn insert_group(lv: HWND, gid: i32, text: &str) {
     g.iGroupId = gid;
     g.uAlign = LVGA_HEADER_LEFT_C;
     SendMessageW(lv, LVM_INSERTGROUP_MSG, 0, &g as *const _ as isize);
-}
-
-unsafe fn add_row(lv: HWND, idx: i32, cells: &[&str]) {
-    add_row_g(lv, idx, cells, 0);
 }
 
 unsafe fn add_row_g(lv: HWND, idx: i32, cells: &[&str], gid: i32) {
@@ -1211,12 +1205,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
 }
 
-impl Row {
-    fn clone_row(&self) -> (String, u32, String, String) {
-        (self.net.clone(), self.id, self.vip.clone(), self.device.clone())
-    }
-}
-
 unsafe fn sync_identity(ctx: &Ctx) {
     let hwnd = get_main();
     if hwnd.is_null() {
@@ -1316,26 +1304,22 @@ fn main() {
         let mutex = singleton_mutex();
         if mutex.is_null() || GetLastError() == 183 {
             // ERROR_ALREADY_EXISTS：已有实例在运行 —— 把它唤到前台，而不是静默退出
-            unsafe {
-                if !activate_existing() {
-                    std::thread::sleep(std::time::Duration::from_millis(1200));
-                    activate_existing();
-                }
+            if !activate_existing() {
+                std::thread::sleep(std::time::Duration::from_millis(1200));
+                activate_existing();
             }
             return;
         }
 
         // 跨版本防护：旧版本实例没有互斥量。
         // 这里用 FindWindowW 探测已存在的主窗口（不枚举进程，避免被杀软沙箱判为"枚举进程"）。
-        if unsafe { activate_existing() } {
-            unsafe {
-                MessageBoxW(
-                    std::ptr::null_mut(),
-                    w("Veyra 已经在运行，已把它的窗口切到前台。\n\n如果看不到窗口，请在任务管理器结束 veyra-win.exe 后再打开（两个实例会抢占同一张虚拟网卡）。").as_ptr(),
-                    w("Veyra 已在运行").as_ptr(),
-                    MB_OK | MB_ICONINFORMATION,
-                );
-            }
+        if activate_existing() {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                w("Veyra 已经在运行，已把它的窗口切到前台。\n\n如果看不到窗口，请在任务管理器结束 veyra-win.exe 后再打开（两个实例会抢占同一张虚拟网卡）。").as_ptr(),
+                w("Veyra 已在运行").as_ptr(),
+                MB_OK | MB_ICONINFORMATION,
+            );
             return;
         }
 

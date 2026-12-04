@@ -109,17 +109,6 @@ impl Engine {
 }
 
 
-/// 以无窗口方式运行子进程（GUI 里调 netsh 时不弹黑框）
-fn run_hidden(cmd: &mut std::process::Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let _ = cmd.output();
-}
-
 pub static LOOP_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static WINTUN_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -342,50 +331,9 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
     };
     udp.set_nonblocking(false).ok();
 
-    // Windows 上用 WSAPoll 等数据，超时 1ms：避免阻塞收包把发送拖慢
-    #[cfg(windows)]
-    mod poller {
-        #[repr(C)]
-        pub struct PollFd {
-            pub fd: usize,
-            pub events: i16,
-            pub revents: i16,
-        }
-        extern "system" {
-            fn WSAPoll(fds: *mut PollFd, nfds: u32, timeout: i32) -> i32;
-        }
-        pub const POLLIN: i16 = 0x0001;
-        /// 同时等 UDP 与唤醒口，返回 (udp 可读, 唤醒口可读)
-        pub fn wait_two(udp: usize, wake: usize, timeout_ms: i32) -> (bool, bool) {
-            let mut f = [
-                PollFd { fd: udp, events: POLLIN, revents: 0 },
-                PollFd { fd: wake, events: POLLIN, revents: 0 },
-            ];
-            let r = unsafe { WSAPoll(f.as_mut_ptr(), 2, timeout_ms) };
-            if r < 0 {
-                let e = unsafe { windows_sys::Win32::Foundation::GetLastError() };
-                static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if !ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    crate::engine::log_line(&format!(
-                        "[poll] WSAPoll 失败 err={e} udp={udp} wake={wake}"
-                    ));
-                }
-                return (false, false);
-            }
-            if r == 0 {
-                return (false, false);
-            }
-            (
-                (f[0].revents & POLLIN) != 0,
-                (f[1].revents & POLLIN) != 0,
-            )
-        }
-    }
-    #[cfg(windows)]
-    let udp_fd = {
-        use std::os::windows::io::AsRawSocket;
-        udp.as_raw_socket() as usize
-    };
+    // 说明：早期实现用 WSAPoll 同时等 UDP 与唤醒口。现在改为「阻塞 recv + 唤醒包」
+    // 模式（见下方 wake_tx），WSAPoll 相关代码已删除——留着只会让人误以为事件
+    // 循环是基于 poll 的。
 
     let sup: SocketAddr = match cfg.supernode.to_socket_addrs().ok().and_then(|mut i| i.next()) {
         Some(a) => a,
@@ -438,7 +386,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
     log_line(&format!("[{}] 启动 网卡={} 端口={}", cfg.net, cfg.adapter, cfg.port));
     set_note(&snap, "已连接，正在获取虚拟 IP…");
 
-    let mut diag_at = Instant::now();
+    let diag_at = Instant::now();
     let mut diag_prev: (u64, u64) = (0, 0);
     loop {
         LOOP_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

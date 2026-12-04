@@ -154,8 +154,10 @@ impl RegLimiter {
 #[derive(Clone)]
 pub struct Cfg {
     pub bind: String,
-    pub net_key: Option<Vec<u8>>,
-    pub cluster: Vec<String>,
+    // 说明：0.7.x 曾有 net_key（控制面共享密钥）与 cluster（多节点）两个字段，
+    // 但两者从未被真正实现或读取。1.0.0 改用 Ed25519 设备身份后，net_key 已被
+    // 协议 v2 的签名鉴权取代；cluster 属于未实现功能，留在这里只会让人误以为
+    // 支持多节点，因此删除。若将来实现集群，应连同测试一起加入。
     pub metrics_port: u16,
     pub relay_mbps: f64,
     pub state_dir: String,

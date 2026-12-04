@@ -90,19 +90,18 @@ veyra --version             # 查看当前版本</code></pre>
     <p class="note">Linux 客户端入网后也会每天自动检查一次，有新版本时 <code>veyra status</code> 会显示提示。</p>
 
     <h2>多架构安装</h2>
-    <p>Linux 端提供 4 种架构，全部 <strong>musl 静态编译</strong>（不依赖 glibc 版本）。安装脚本会按 <code>uname -m</code> 自动选择：</p>
+    <p>Linux 端由 <code>uname -m</code> 自动选择架构。<strong>当前仅提供源码构建</strong>，预编译包需在 Linux 环境或 CI 上产出（详见仓库 <code>docs/zh-CN/BUILD.md</code>）：</p>
     <table>
-      <thead><tr><th>uname -m</th><th>下载文件</th><th>典型设备</th></tr></thead>
+      <thead><tr><th>uname -m</th><th>目标产物</th><th>典型设备</th></tr></thead>
       <tbody>
         <tr><td><code>x86_64</code> / <code>amd64</code></td><td><code>veyra-linux-amd64</code></td><td>绝大多数服务器与 PC</td></tr>
-        <tr><td><code>i386</code> / <code>i686</code></td><td><code>veyra-linux-i386</code></td><td>32 位系统、老机器</td></tr>
         <tr><td><code>aarch64</code> / <code>arm64</code></td><td><code>veyra-linux-arm64</code></td><td>树莓派 4/5、ARM 云主机</td></tr>
-        <tr><td><code>armv7l</code> / <code>armhf</code></td><td><code>veyra-linux-armv7</code></td><td>树莓派 2/3、老 ARM 设备</td></tr>
       </tbody>
     </table>
-    <p>也可手动下载后安装：</p>
-    <pre><code>curl -fsSL https://veyra.axzt.top/download/veyra-linux-arm64 -o /tmp/veyra
-install -m 755 /tmp/veyra /usr/local/bin/veyra
+    <p><code>i386</code> / <code>armv7</code> 目标未在 CI 中验证，因此<strong>不宣称支持</strong>。从源码构建：</p>
+    <pre><code>git clone https://github.com/veyra/veyra &amp;&amp; cd veyra
+cargo build --release -p veyra
+sudo install -m 755 target/release/veyra /usr/local/bin/veyra
 veyra --version</code></pre>
 
     <h2>排障自检</h2>

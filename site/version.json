@@ -1,64 +1,37 @@
 {
   "version": "1.0.0",
+  "protocol": 2,
   "released": "2026-12-04",
-  "notes": "1.0.0 正式版：完全开源、可自建服务端、客户端可改服务器地址、指标接口不再默认暴露、TCP 监听跟随配置",
-  "base": "http://150.242.246.20",
+  "notes": "1.0.0 正式版：完全开源、可自建服务端、客户端可改服务器地址、指标接口不再默认暴露公网、TCP 监听跟随配置。密钥派生改为 Argon2id + HKDF，设备身份改为 Ed25519 签名注册。",
+  "base": "https://veyra.axzt.top",
+  "_comment_artifacts": "只列出实际构建并校验过的产物。未构建的目标不在此列出，避免给出无法下载或校验失败的链接。",
   "windows": {
     "x64": {
-      "url": "/Veyra-Setup-1.0.0-x64.exe",
-      "size": 2887971,
-      "sha256": "10e69f1d9059c5afe6b989464279ce4663d35baa0a86e557729ee24704b9f435"
-    },
-    "x86": {
-      "url": "/Veyra-Setup-1.0.0-x86.exe",
-      "size": 2999610,
-      "sha256": "ce1fad94103c4d70001bc244dc6672f6e0c2d0d19280e0afad6590d298a61fcd"
-    }
-  },
-  "linux": {
-    "amd64": {
-      "url": "/veyra-linux-amd64",
-      "size": 2809528,
-      "sha256": "8a277a56035a4272ce184a75615f94abdd9dabd3a5a4c64f8e1d158c0f3b7856"
-    },
-    "i386": {
-      "url": "/veyra-linux-i386",
-      "size": 2652072,
-      "sha256": "838207c3162bdda17bdfc9f0713d7db5e72c6fe043c60c219c9ff749703766d6"
-    },
-    "arm64": {
-      "url": "/veyra-linux-arm64",
-      "size": 2819728,
-      "sha256": "3f05d73267db55464320dec585f9bf3eb69bba5584b89ef977e0dadec95def4c"
-    },
-    "armv7": {
-      "url": "/veyra-linux-armv7",
-      "size": 2599148,
-      "sha256": "8085a62f34224011e4916311f9d3a0460ddf3043a6355a2a79d97f0fadefaf2b"
-    }
-  },
-  "server": {
-    "amd64": {
-      "url": "/veyra-server-linux-amd64",
-      "size": 2809528,
-      "sha256": "8a277a56035a4272ce184a75615f94abdd9dabd3a5a4c64f8e1d158c0f3b7856"
-    },
-    "arm64": {
-      "url": "/veyra-server-linux-arm64",
-      "size": 2819728,
-      "sha256": "3f05d73267db55464320dec585f9bf3eb69bba5584b89ef977e0dadec95def4c"
+      "url": "/download/veyra-win-x64.exe",
+      "size": 1042432,
+      "sha256": "804f7c93fcc2813e14c3d6ba272e37bdd8e35845e7ad2e887b94114cf3a64ce2",
+      "note": "未做代码签名，首次运行会触发 SmartScreen 警告"
     }
   },
   "android": {
     "version": "1.0.0",
-    "url": "/Veyra-android-1.0.0.apk",
-    "size": 6465118,
-    "sha256": "f1c2734da6990c5fbb11075f7302b73446cfdd77a3d37e2483dea0162a37819e",
+    "url": "/download/veyra-android-1.0.0.apk",
+    "size": 6817382,
+    "sha256": "f4220141de7e78401418b6e7bd526055d8200046a4b783853b698265c8c2c612",
     "min_sdk": 24,
     "abis": [
       "arm64-v8a",
       "armeabi-v7a",
       "x86_64"
-    ]
+    ],
+    "note": "当前使用 debug 签名，正式分发前必须替换为发布签名"
+  },
+  "linux": {
+    "_comment": "需在 Linux 或带交叉工具链的环境构建，见 docs/zh-CN/BUILD.md。",
+    "build_required": true
+  },
+  "server": {
+    "_comment": "服务端与 Linux 客户端是同一个二进制（通过子命令区分），同样需在 Linux 环境构建。",
+    "build_required": true
   }
 }

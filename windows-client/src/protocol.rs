@@ -9,6 +9,9 @@ pub const MAGIC: &[u8; 2] = b"RV";
 pub const ROUTE_MAGIC: &[u8; 2] = b"RR";
 pub const VER: u8 = 1;
 pub const KIND_DATA: u8 = 1;
+/// 保留：独立打洞帧。当前直连探测复用 `KIND_PING`，该常量未接入主路径。
+/// 保留是为了不与 Linux 端、服务端的帧编号冲突。
+#[allow(dead_code)]
 pub const KIND_PUNCH: u8 = 3;
 pub const KIND_DATA_L3: u8 = 5;
 pub const KIND_PING: u8 = 6;
@@ -88,8 +91,7 @@ pub fn is_bcast(p: &[u8]) -> bool {
 // 1.0.0 起密钥派生统一由 `veyra-core` 提供（Argon2id + HKDF 域分离），
 // 不再在客户端里各写一份 SHA256。这里只保留数据面的封装。
 
-pub use veyra_core::identity::DeviceIdentity;
-pub use veyra_core::kdf::{derive_keys, gen_salt, DerivedKeys, NetworkParams, SALT_LEN};
+pub use veyra_core::kdf::{derive_keys, gen_salt, NetworkParams, SALT_LEN};
 
 // ---------- 控制面 ----------
 

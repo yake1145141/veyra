@@ -31,10 +31,10 @@ windows-sys = { version = "0.59", features = [
   "Win32_UI_Shell",
   "Win32_Security",
   "Win32_Security_Cryptography",
-    "Win32_Globalization",
-    "Win32_System_SystemInformation",
+  "Win32_Globalization",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
 ] }
 
-[profile.release]
-opt-level = 2
+# 说明：release profile 必须声明在工作区根 Cargo.toml 里（见 /Cargo.toml）。
+# 在这里写会被 cargo 忽略并告警，因此已移走。

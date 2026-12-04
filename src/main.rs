@@ -1,4 +1,4 @@
-//! Veyra —— 自建组网（Radmin 风格）
+//! Veyra —— 自建虚拟局域网（服务端可自托管）
 //!
 //! 常用：
 //!   veyra join <网络名> --password <密码>     # 创建或加入网络并开始组网
@@ -29,7 +29,7 @@ mod wire;
 const DEFAULT_SUP: &str = "150.242.246.20:7777";
 
 #[derive(Parser, Debug)]
-#[command(name = "veyra", version, about = "Veyra —— 自建组网（Radmin 风格）", arg_required_else_help = true)]
+#[command(name = "veyra", version, about = "Veyra —— 自建虚拟局域网（服务端可自托管）", arg_required_else_help = true)]
 struct Cli {
     /// 默认服务器地址（host:port）。优先级：本参数 > VEYRA_SERVER 环境变量 > 配置文件 > 内置默认
     #[arg(long, global = true, env = "VEYRA_SERVER", value_name = "HOST:PORT")]
@@ -364,8 +364,6 @@ fn main() -> Result<()> {
             check.validate()?;
             server::run(server::Cfg {
                 bind,
-                net_key: None,
-                cluster: vec![],
                 metrics_port: check.metrics_port(),
                 relay_mbps: relay,
                 state_dir,
