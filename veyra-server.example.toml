@@ -1,0 +1,27 @@
+# Veyra 服务端配置示例
+# 复制到 /etc/veyra/server.toml 后按需修改；所有字段都有默认值，删掉也能启动。
+
+# UDP 监听地址：组网数据与信令都走这里
+bind = "0.0.0.0:7777"
+
+# 中继限速（Mbps）。0 表示只做信令，不转发任何数据（省带宽，但打洞失败的设备无法互通）
+relay_mbps = 20.0
+
+# 状态目录：保存网络、虚拟 IP 绑定、黑名单
+state_dir = "/var/lib/veyra"
+
+# 指标接口。默认只监听本机，避免把运行信息暴露到公网。
+# 需要远程采集时改成 "0.0.0.0:9177" 并自行用防火墙限制来源；留空字符串则完全关闭。
+metrics_bind = "127.0.0.1:9177"
+
+# 管理接口（仅本机可访问的 Unix socket）
+admin_socket = "/run/veyra-admin.sock"
+
+# 对端空闲超时（秒）：超过该时间未收到心跳即视为离线
+peer_idle_s = 15
+
+# 是否启用 TCP 回退监听（与 UDP 同端口）。某些云主机拦 UDP 回包时需要它。
+tcp_fallback = true
+
+# 日志等级：error / warn / info / debug
+log_level = "info"

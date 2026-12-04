@@ -1,0 +1,15 @@
+[Unit]
+Description=veyra supernode (rendezvous + relay)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/veyra supernode --bind 0.0.0.0:7777
+Restart=always
+RestartSec=2
+User=root
+AmbientCapabilities=CAP_NET_ADMIN
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

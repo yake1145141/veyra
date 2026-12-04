@@ -1,0 +1,25 @@
+[Unit]
+Description=Veyra 服务端（会合 + 中继）
+Documentation=https://github.com/veyra/veyra
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=veyra
+Group=veyra
+ExecStart=/usr/local/bin/veyra-server --config /etc/veyra/server.toml
+Restart=always
+RestartSec=3
+
+# 权限最小化
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/veyra /run
+# 只允许 IPv4/IPv6 套接字
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

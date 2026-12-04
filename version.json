@@ -1,0 +1,64 @@
+{
+  "version": "1.0.0",
+  "released": "2026-12-04",
+  "notes": "1.0.0 正式版：完全开源、可自建服务端、客户端可改服务器地址、指标接口不再默认暴露、TCP 监听跟随配置",
+  "base": "https://veyra.axzt.top",
+  "windows": {
+    "x64": {
+      "url": "/download/Veyra-Setup-1.0.0-x64.exe",
+      "size": 2887971,
+      "sha256": "10e69f1d9059c5afe6b989464279ce4663d35baa0a86e557729ee24704b9f435"
+    },
+    "x86": {
+      "url": "/download/Veyra-Setup-1.0.0-x86.exe",
+      "size": 2999610,
+      "sha256": "ce1fad94103c4d70001bc244dc6672f6e0c2d0d19280e0afad6590d298a61fcd"
+    }
+  },
+  "linux": {
+    "amd64": {
+      "url": "/download/veyra-linux-amd64",
+      "size": 2809528,
+      "sha256": "8a277a56035a4272ce184a75615f94abdd9dabd3a5a4c64f8e1d158c0f3b7856"
+    },
+    "i386": {
+      "url": "/download/veyra-linux-i386",
+      "size": 2652072,
+      "sha256": "838207c3162bdda17bdfc9f0713d7db5e72c6fe043c60c219c9ff749703766d6"
+    },
+    "arm64": {
+      "url": "/download/veyra-linux-arm64",
+      "size": 2819728,
+      "sha256": "3f05d73267db55464320dec585f9bf3eb69bba5584b89ef977e0dadec95def4c"
+    },
+    "armv7": {
+      "url": "/download/veyra-linux-armv7",
+      "size": 2599148,
+      "sha256": "8085a62f34224011e4916311f9d3a0460ddf3043a6355a2a79d97f0fadefaf2b"
+    }
+  },
+  "server": {
+    "amd64": {
+      "url": "/download/veyra-server-linux-amd64",
+      "size": 2809528,
+      "sha256": "8a277a56035a4272ce184a75615f94abdd9dabd3a5a4c64f8e1d158c0f3b7856"
+    },
+    "arm64": {
+      "url": "/download/veyra-server-linux-arm64",
+      "size": 2819728,
+      "sha256": "3f05d73267db55464320dec585f9bf3eb69bba5584b89ef977e0dadec95def4c"
+    }
+  },
+  "android": {
+    "version": "1.0.0",
+    "url": "/download/Veyra-android-1.0.0.apk",
+    "size": 6465118,
+    "sha256": "f1c2734da6990c5fbb11075f7302b73446cfdd77a3d37e2483dea0162a37819e",
+    "min_sdk": 24,
+    "abis": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "x86_64"
+    ]
+  }
+}

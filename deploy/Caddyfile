@@ -1,0 +1,40 @@
+{
+	# 管理接口只绑本机（防火墙也禁止外部访问），便于热重载
+	admin localhost:2019
+	auto_https disable_redirects
+	email admin@axzt.top
+}
+
+# 正式域名：官网 + 安装包下载（HTTPS）
+veyra.axzt.top {
+	root * /srv/veyra/www
+	encode zstd gzip
+	tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@static path /download/* /style.css /veyra.png /veyra.ico
+	header @static Cache-Control "public, max-age=604800"
+
+	@pages path / /index.html /download.html /docs.html /version.json
+	header @pages Cache-Control "no-cache"
+
+	try_files {path} {path}.html {path}/index.html /index.html
+	file_server
+}
+
+# IP / 未知域名：域名请求跳 HTTPS，其余直接提供站点（保证旧地址仍可用）
+:80 {
+	@domain host veyra.axzt.top
+	redir @domain https://veyra.axzt.top{uri} permanent
+
+	root * /srv/veyra/www
+	encode gzip
+	try_files {path} {path}.html {path}/index.html /index.html
+	file_server
+}

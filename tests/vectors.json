@@ -1,0 +1,38 @@
+{
+  "_comment": "由真实客户端产生的加密测试向量（re/tools/frida_oracle*.js 生成），用于验证 Linux 端 AES-256-CBC 兼容实现",
+  "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "cipher": "AES-256-CBC",
+  "padding": "0xCC 填充 + 尾部常量元数据（非 PKCS#7）",
+  "length_pairs": [
+    {"in": 0, "out": 0},
+    {"in": 1, "out": 16},
+    {"in": 15, "out": 32},
+    {"in": 16, "out": 32},
+    {"in": 17, "out": 32},
+    {"in": 32, "out": 48},
+    {"in": 48, "out": 64},
+    {"in": 64, "out": 80},
+    {"in": 100, "out": 112}
+  ],
+  "samples": [
+    {
+      "plain": "00 00 ... 32 zeros",
+      "cipher_hex": "f29000b62a499fd0a9f39a6add2e7780d4e96925c0bfcffb52f8a187ee774aab2443748489d652cdda289310a6ed78ea",
+      "cbc_check": "AES256_ECB_decrypt(block2) == block1  => 链式成立"
+    },
+    {
+      "plain": "00 00 ... 48 zeros",
+      "cipher_hex": "fee6bade42921daf070435023d728e06aaff1429a123eb1784dc0d9fd043d96238fb832a1c650f391178337a3660d26a9175cba2e84fe38611704878cd232213"
+    }
+  ],
+  "derived_plain_blocks": {
+    "P2_of_32zero": "00000000000000000000000000000000",
+    "last_block_both": "cccccccccccccc8cb1bf42a3b8ca0910"
+  },
+  "open_questions": [
+    "IV 的来源（连续 CBC 状态 or 每消息随机 IV，需与 0x20/0x30 tag 关联）",
+    "1 字节前缀的语义（类型 or 长度）",
+    "尾部 8~9 字节常量的含义",
+    "RSession 64B 材料 → 32B 通道密钥的派生方式"
+  ]
+}

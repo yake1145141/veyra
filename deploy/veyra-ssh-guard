@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""veyra-ssh-guard —— 管理员本机守护进程
+
+作用：在你自己的机器上常驻运行，实时盯着"服务器看到的本机公网 IP"，
+一旦变化就立刻把新 IP 推给服务器，更新 SSH 端口（默认 65534）的防火墙白名单。
+
+为什么在本机跑：
+  你的公网 IP 只有"从外面看"才准确（NAT/多出口情况下本机自测会错），
+  所以程序先问服务器"你看到的我是哪个 IP"，再让服务器把这个 IP 放行。
+
+用法:
+  veyra-ssh-guard init --server http://1.2.3.4:8787 --token XXXX   首次配置
+  veyra-ssh-guard run            前台运行（systemd 用）
+  veyra-ssh-guard once           只检查一次（适合放 cron）
+  veyra-ssh-guard status         查看当前状态
+  veyra-ssh-guard install        安装成 systemd 服务并开机自启
+  veyra-ssh-guard uninstall      卸载服务
+
+配置: /etc/veyra-ssh-guard.json （root）或 ~/.config/veyra-ssh-guard.json
+状态: 同目录下 state.json
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_INTERVAL = 60          # 秒；IP 变化后最多 1 分钟内生效
+SERVICE = "veyra-ssh-guard"
+PROG = "/usr/local/bin/veyra-ssh-guard"
+
+
+# ---------------------------------------------------------------- 路径
+def base_dir() -> Path:
+    if os.geteuid() == 0:
+        return Path("/etc")
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+
+
+def cfg_path() -> Path:
+    return base_dir() / "veyra-ssh-guard.json"
+
+
+def state_path() -> Path:
+    return base_dir() / "veyra-ssh-guard.state.json"
+
+
+def log(msg: str) -> None:
+    print(f"[{SERVICE}] {time.strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+# ---------------------------------------------------------------- 配置
+def load_cfg() -> dict:
+    p = cfg_path()
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_cfg(c: dict) -> None:
+    p = cfg_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.chmod(p, 0o600)
+
+
+def load_state() -> dict:
+    p = state_path()
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def save_state(s: dict) -> None:
+    p = state_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(p, 0o600)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- HTTP
+def http_get(url: str, timeout: int = 20) -> dict | None:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": f"{SERVICE}/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "replace")[:200]
+        except Exception:
+            pass
+        log(f"HTTP {e.code}: {body}")
+        return None
+    except Exception as e:  # noqa: BLE001
+        log(f"请求失败: {e}")
+        return None
+
+
+def server_url(cfg: dict, path: str) -> str:
+    return f"{cfg['server'].rstrip('/')}{path}?token={cfg['token']}"
+
+
+# ---------------------------------------------------------------- 核心
+def sync_once(cfg: dict, quiet: bool = False) -> tuple[bool, str]:
+    """向服务器上报一次。返回 (是否变化, 当前公网 IP)"""
+    # /update 用 TCP 源 IP 作为放行对象 —— 这就是"服务器看到的你"
+    # 网络抖动时在同一周期内重试 3 次（间隔 3s）
+    r = None
+    for attempt in range(3):
+        r = http_get(server_url(cfg, "/update"))
+        if r and r.get("ok"):
+            break
+        if attempt < 2:
+            time.sleep(3)
+    if not r or not r.get("ok"):
+        return False, ""
+
+    ip = r.get("ip", "")
+    allow = r.get("allowed", [])
+    st = load_state()
+    old = st.get("ip", "")
+    st.update({"ip": ip, "allowed": allow, "ts": int(time.time()),
+               "server": cfg["server"]})
+    save_state(st)
+
+    if ip != old:
+        if not quiet:
+            log(f"公网 IP：{old or '(首次)'} → {ip}，服务器已放行")
+        return True, ip
+    return False, ip
+
+
+def run_forever(cfg: dict) -> None:
+    interval = int(cfg.get("interval", DEFAULT_INTERVAL))
+    log(f"启动守护：服务器 {cfg['server']}，每 {interval}s 检查一次")
+    fails = 0
+    last_ok = 0
+    while True:
+        try:
+            changed, ip = sync_once(cfg)
+            if ip:
+                fails = 0
+                last_ok = int(time.time())
+            else:
+                fails += 1
+                if fails in (3, 10) or fails % 30 == 0:
+                    log(f"连续失败 {fails} 次，请检查网络或 token")
+                # 失败时加快重试
+                time.sleep(min(15, interval))
+                continue
+        except Exception as e:  # noqa: BLE001
+            log(f"异常: {e}")
+            fails += 1
+        time.sleep(interval)
+
+
+# ---------------------------------------------------------------- systemd
+def service_text(cfg: dict) -> str:
+    return f"""[Unit]
+Description=Veyra SSH 白名单守护（管理员本机 IP 变化自动更新）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart={PROG} run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def cmd_install() -> int:
+    if os.geteuid() != 0:
+        print("需要用 root 安装：sudo veyra-ssh-guard install")
+        return 1
+    src = Path(__file__).resolve()
+    dst = Path(PROG)
+    if src.resolve() != dst.resolve():   # 已经装在目标位置时不要自己拷自己
+        shutil.copy2(src, dst)
+    os.chmod(dst, 0o755)
+    unit = Path(f"/etc/systemd/system/{SERVICE}.service")
+    unit.write_text(service_text(load_cfg()), encoding="utf-8")
+    subprocess.run(["systemctl", "daemon-reload"], check=False)
+    subprocess.run(["systemctl", "enable", "--now", SERVICE], check=False)
+    print(f"已安装并启动 {SERVICE}")
+    print("查看状态: systemctl status veyra-ssh-guard  /  journalctl -u veyra-ssh-guard -f")
+    return 0
+
+
+def cmd_uninstall() -> int:
+    if os.geteuid() != 0:
+        print("需要 root：sudo veyra-ssh-guard uninstall")
+        return 1
+    subprocess.run(["systemctl", "disable", "--now", SERVICE], check=False)
+    Path(f"/etc/systemd/system/{SERVICE}.service").unlink(missing_ok=True)
+    subprocess.run(["systemctl", "daemon-reload"], check=False)
+    Path(PROG).unlink(missing_ok=True)
+    print("已卸载")
+    return 0
+
+
+# ---------------------------------------------------------------- CLI
+def main() -> int:
+    args = sys.argv[1:]
+    cmd = args[0] if args else "status"
+    cfg = load_cfg()
+
+    def opt(name: str, default=None):
+        if name in args:
+            i = args.index(name)
+            if i + 1 < len(args):
+                return args[i + 1]
+        return default
+
+    if cmd == "init":
+        server = opt("--server")
+        token = opt("--token")
+        if not server or not token:
+            print("用法: veyra-ssh-guard init --server http://<服务器IP>:8787 --token <TOKEN>")
+            return 1
+        cfg = {"server": server, "token": token,
+               "interval": int(opt("--interval", DEFAULT_INTERVAL))}
+        save_cfg(cfg)
+        ok, ip = sync_once(cfg)
+        print(f"配置已保存：{cfg_path()}")
+        print(f"服务器看到的公网 IP: {ip or '(未获取到，检查网络/token)'}")
+        print("下一步: sudo veyra-ssh-guard install   # 安装为开机自启服务")
+        return 0 if ip else 1
+
+    if not cfg:
+        print("尚未配置。先执行：\n  veyra-ssh-guard init --server http://<服务器IP>:8787 --token <TOKEN>")
+        return 1
+
+    if cmd == "run":
+        run_forever(cfg)
+        return 0
+
+    if cmd == "once":
+        changed, ip = sync_once(cfg)
+        print(f"当前公网 IP: {ip or '(获取失败)'}  {'（已变化，已更新防火墙）' if changed else ''}")
+        return 0 if ip else 1
+
+    if cmd == "status":
+        st = load_state()
+        print(f"服务器      : {cfg.get('server')}")
+        print(f"检查间隔    : {cfg.get('interval', DEFAULT_INTERVAL)} 秒")
+        print(f"上次公网 IP : {st.get('ip', '(未上报)')}")
+        print(f"上次成功    : {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st.get('ts', 0)))}")
+        print(f"白名单      : {', '.join(st.get('allowed', [])) or '-'}")
+        print(f"配置文件    : {cfg_path()}")
+        if shutil.which("systemctl"):
+            out = subprocess.run(["systemctl", "is-active", SERVICE], capture_output=True, text=True)
+            print(f"服务状态    : {out.stdout.strip() or '未安装'}")
+        return 0
+
+    if cmd == "install":
+        return cmd_install()
+
+    if cmd == "uninstall":
+        return cmd_uninstall()
+
+    print(__doc__)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

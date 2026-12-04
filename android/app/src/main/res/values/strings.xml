@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Veyra</string>
+    <string name="hint_net">网络名</string>
+    <string name="hint_pass">网络密码</string>
+    <string name="connect">连接</string>
+    <string name="not_connected">未连接</string>
+</resources>

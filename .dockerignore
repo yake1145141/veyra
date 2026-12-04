@@ -1,0 +1,9 @@
+target
+**/target
+android
+**/build
+**/dist
+.git
+site
+*.md
+!veyra-server.example.toml

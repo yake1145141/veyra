@@ -1,0 +1,16 @@
+[Unit]
+Description=veyra client (L2 VPN node)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/veyra up --config /etc/veyra/veyra.toml
+Restart=always
+RestartSec=3
+# 需要 CAP_NET_ADMIN 来创建 TAP 与配置地址
+User=root
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
