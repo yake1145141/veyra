@@ -9,20 +9,20 @@
 
 ## 一、原 UI 架构
 
-重构前 `windows-client/` 是一个约 3,500 行的纯 Win32 程序：
+重构前 `windows-client/src/` 是 7 个文件、**3,725 行**（136,563 字节）的
+纯 Win32 程序，其中界面逻辑几乎全部集中在 `main.rs`：
 
-```
-windows-client/
-├── src/main.rs          54 KB  ← 全部 UI 都在这里
-├── src/engine.rs        28 KB  ← 网络引擎（与 UI 无关，可复用）
-├── src/wintun.rs        12 KB  ← Wintun FFI
-├── src/identity_store.rs 6 KB  ← DPAPI 身份存储
-├── src/protocol.rs       7 KB  ← 协议类型
-├── src/diag.rs          20 KB  ← 诊断报告
-├── src/update.rs         9 KB  ← 自动更新（含 MessageBox）
-├── res/veyra.rc + .manifest
-└── installer/veyra.iss   ← Inno Setup
-```
+| 文件 | 行数 | 字节 | 职责 |
+|---|---:|---:|---|
+| `src/main.rs` | 1,437 | 54,111 | **全部 UI**：窗口、控件、消息循环、ListView |
+| `src/engine.rs` | 741 | 28,061 | 网络引擎（与 UI 无关，可复用） |
+| `src/diag.rs` | 539 | 19,984 | 诊断报告（内部有 MessageBox） |
+| `src/wintun.rs` | 302 | 12,039 | Wintun FFI |
+| `src/update.rs` | 290 | 9,108 | 自动更新（内部有 MessageBox） |
+| `src/protocol.rs` | 236 | 7,025 | 协议类型 |
+| `src/identity_store.rs` | 180 | 6,235 | DPAPI 身份存储 |
+
+另有 `res/veyra.rc`、`res/veyra.manifest`、`installer/veyra.iss`（Inno Setup）。
 
 ### 原生控件清单（已全部移除）
 
@@ -64,7 +64,7 @@ windows-client/
 ├── src-tauri/                 Rust 后端
 │   ├── src/
 │   │   ├── main.rs            Tauri 组装：托盘、单实例、窗口关闭策略
-│   │   ├── commands/mod.rs    25 个 Tauri command（前端唯一入口）
+│   │   ├── commands/mod.rs    32 个 Tauri command（前端唯一入口）
 │   │   ├── bridge.rs          引擎快照 / 日志 → 前端事件
 │   │   ├── state.rs           AppState（设置 + 多网络引擎）
 │   │   ├── config.rs          配置读写（兼容旧 config.json）
@@ -82,7 +82,7 @@ windows-client/
 ├── src/                       Vue 3 前端
 │   ├── main.ts
 │   ├── App.vue                布局 + 事件订阅 + 主题
-│   ├── styles/tokens.css      设计令牌（128 个变量）
+│   ├── styles/tokens.css      设计令牌（65 个变量名，99 处声明）
 │   ├── styles/global.css      基础样式 + 过渡动画
 │   ├── types/index.ts         与 Rust 侧一一对应的类型
 │   ├── services/bridge.ts     invoke/listen 封装
@@ -103,11 +103,11 @@ windows-client/
 ### 数据流
 
 ```
-       ┌──────────────┐   invoke(25 个命令)   ┌─────────────────┐
+       ┌──────────────┐   invoke(32 个命令)   ┌─────────────────┐
        │  Vue 3 前端  │ ────────────────────► │  commands/      │
        │              │                       │  （校验+转发）  │
        │  Pinia store │ ◄──────────────────── │  AppState       │
-       └──────────────┘   emit(4 类事件)      └────────┬────────┘
+       └──────────────┘   emit(5 类事件)      └────────┬────────┘
               ▲                                        │ Cmd
               │                                        ▼
        ┌──────┴───────┐                        ┌──────────────┐
@@ -116,14 +116,15 @@ windows-client/
        └──────────────┘                        └──────────────┘
 ```
 
-四条事件：
+五类事件：
 
-| 事件 | 频率 | 内容 |
-|---|---|---|
-| `net://snapshots` | 变化时（约 600ms 轮询，**内容变化才发**） | 全部网络快照 |
-| `log://entries` | 批量（≤200 条/次，500ms 兜底） | 日志条目 |
-| `net://changed` | 连接/断开/忘记网络时 | 空 |
-| `settings://changed` | 保存设置时 | 空 |
+| 事件 | 方向 | 频率 | 内容 |
+|---|---|---|---|
+| `net://snapshots` | Rust → 前端 | 变化时（约 600ms 轮询，**内容变化才发**） | 全部网络快照 |
+| `log://entries` | Rust → 前端 | 批量（≤200 条/次，500ms 兜底） | 日志条目 |
+| `net://changed` | Rust → 前端 | 连接/断开/忘记网络时 | 空 |
+| `settings://changed` | Rust → 前端 | 保存设置时 | 空 |
+| `diag://requested` | Rust → 前端 | 点击托盘「生成诊断报告」时 | 空 |
 
 **关键设计：只有内容真的变化才 emit。** 轮询不是问题，无脑每次 emit 才是——
 后者会让 Vue 每 600ms 重渲染一次，既费 CPU 又会打断动画。
@@ -143,47 +144,54 @@ windows-client/
 | 打包 | **NSIS**（Tauri 内置） | 体积小、支持静默安装、可按用户/按机器安装 |
 
 **没有做的事**：没有引入 Element Plus / Naive UI / Tailwind。理由是这个界面
-只有约 20 个组件，引框架反而会被它的默认视觉语言绑住，最终看起来像通用后台。
+只有 16 个 .vue 组件，引框架反而会被它的默认视觉语言绑住，最终看起来像通用后台。
 
 ---
 
 ## 四、删除或替换的原生 UI 模块
 
-已删除（连同 `windows-client-legacy/` 整个目录）：
+已删除（连同 `windows-client-legacy/` 整个目录；旧版本可从 git commit
+`79998a4` 完整取回）：
 
-| 文件/符号 | 行数 | 说明 |
-|---|---|---|
-| `src/main.rs` 全部 UI 代码 | ~1,400 | 窗口、控件、消息循环、ListView 填充 |
-| `tray_add` / `tray_del` | 34 | 改为 Tauri 托盘 |
-| `add_column` / `insert_group` / `add_row_g` | 46 | ListView 操作 |
-| `get_text` / `set_text` / `make_font` / `set_font` | 40 | 控件读写与字体 |
-| `open_server_dialog` | 39 | 原生对话框 |
-| `refresh`（刷新 ListView） | ~175 | 改为 Vue 响应式渲染 |
-| `sync_identity` | 13 | 改为 Vue 绑定 |
-| `warn_no_admin` | 13 | 改为 toast |
-| `activate_existing` | 15 | 改为 Tauri 单实例插件 |
-| `res/veyra.rc` / `veyra.manifest` | — | 资源改由 tauri-build 生成 |
-| `installer/veyra.iss` / `veyra-x86.iss` | — | 改用 Tauri NSIS |
+| 被删除的符号 | 说明 |
+|---|---|
+| `wWinMain` / `CreateWindowExW` / 窗口过程 | 改用 Tauri 窗口（`tauri.conf.json` + `Window` API） |
+| `WM_COMMAND` 消息分发 | 改用 Vue 事件与 32 个 `#[tauri::command]` |
+| `GetMessageW` / `TranslateMessage` / `DispatchMessageW` 主循环 | 改用 Tauri 事件循环 |
+| `InitCommonControlsEx` / `WC_LISTVIEW` | 列表改 Vue 渲染 |
+| `add_column` / `insert_group` / `add_row_g` | ListView 行列操作 |
+| `get_text` / `set_text` / `make_font` / `set_font` | 控件读写与字体设置 |
+| `tray_add` / `tray_del` / `WM_TRAY` 处理 | 改 Tauri `TrayIconBuilder` + 原生菜单 |
+| `CreateMutexW` + `GetLastError()==183` 单实例检测 | 改 `tauri-plugin-single-instance` |
+| `open_server_dialog` | 改 Vue 弹窗 |
+| `refresh`（刷新 ListView 全量重建） | 改 Vue 响应式渲染 |
+| `sync_identity` | 改 Vue 双向绑定 |
+| `warn_no_admin` | 改 toast |
+| `activate_existing` | 改单实例插件回调 |
+| `res/veyra.rc` / `res/veyra.manifest` | 资源改由 `tauri-build` 生成 |
+| `installer/veyra.iss` / `veyra-x86.iss` | 改用 Tauri NSIS |
+| `update.rs` 的 `msg()` 与所有 `MessageBoxW` | 改为返回 `UpdateInfo` 结构 |
+| `diag.rs` 的 `save_and_show(body, hwnd)` | 改为 `save_report(body) -> PathBuf` |
 
-`update.rs` 中的 `msg()` 函数与全部 `MessageBoxW` 调用已删除；
-`diag.rs` 中的 `save_and_show(body, hwnd)` 改为 `save_report(body)`。
-
-**总计删除约 1,800 行 Win32 UI 代码。**
+**`src/main.rs` 整文件删除，共 1,437 行。** 加上 `diag.rs` / `update.rs` 里的
+弹窗代码与 Inno Setup 脚本，本轮移除的 Win32 UI 代码约 1,600 行。
 
 ---
 
 ## 五、保留的 Rust 核心模块
 
-这些文件从旧 crate **原样复制**，只有 `log_line` 一处改动：
+下面用**归一化换行后逐字节比对**的方式说明哪些文件真的没动（CRLF 差异不算改动）：
 
-| 文件 | 行数 | 改动 |
+| 文件 | 旧 → 新 | 结论 |
 |---|---|---|
-| `engine.rs` | 741 → 762 | `log_line` 改为调用 `logs::record`（统一进日志管道）；新增流量计数器 |
-| `wintun.rs` | 317 | 无改动 |
-| `identity_store.rs` | 165 | 无改动（DPAPI 保护 Ed25519 种子） |
-| `protocol.rs` | 192 | 无改动 |
-| `diag.rs` | 539 → 524 | 去掉 MessageBox，`save_and_show`→`save_report` |
-| `update.rs` | 290 → 268 | 重写为纯逻辑（返回 `UpdateInfo`），去掉全部弹窗 |
+| `wintun.rs` | 302 → 302 行 | **完全未改动**（逐字节相同） |
+| `identity_store.rs` | 180 → 180 行 | **完全未改动**（逐字节相同） |
+| `protocol.rs` | 236 → 236 行 | **完全未改动**（逐字节相同） |
+| `engine.rs` | 741 → 768 行 | 改动：`log_line` 接入 `logs::record`；新增流量计数器 |
+| `diag.rs` | 539 → 530 行 | 改动：去掉 MessageBox，`save_and_show`→`save_report` |
+| `update.rs` | 290 → 281 行 | 改动：重写为纯逻辑，去掉全部弹窗 |
+
+三个协议与驱动层文件一行未改，这是「没有为了换 UI 而重写网络层」的直接证据。
 
 ### 引擎的唯一功能性增强
 
@@ -209,28 +217,35 @@ sent_bytes.fetch_add(payload.len() as u64 * fanout, Ordering::Relaxed);
 ## 六、新增的前端组件
 
 | 组件 | 行数 | 说明 |
-|---|---|---|
-| `layout/TitleBar.vue` | 130 | 自绘窗口控件；`data-tauri-drag-region` 拖动；关闭走自定义命令以遵守「关闭行为」设置 |
-| `layout/Sidebar.vue` | 176 | 导航；选中项用左侧 2px 强调条 + 淡背景；底部显示连接状态与设备码 |
-| `StatusOrb.vue` | 216 | 连接状态指示器；SVG 描边进度环；4 种状态各自不同的动效 |
-| `ui/AppButton.vue` | 145 | 5 种变体 × 3 种尺寸；按压下沉 0.5px 而非夸张缩放 |
-| `ui/AppCard.vue` | 62 | 卡片容器 |
-| `ui/AppInput.vue` | 170 | 聚焦光晕、错误态、密码显示切换、Enter 提交 |
-| `ui/AppSwitch.vue` | 88 | 开关 |
-| `ui/AppModal.vue` | 140 | 弹窗；Esc 关闭、遮罩关闭、进出场动画 |
-| `ui/AppToasts.vue` | 95 | 通知；左侧 2px 色条区分严重程度 |
-| `views/DashboardView.vue` | 520 | 总览 |
-| `views/NetworksView.vue` | 470 | 网络管理 + 创建/加入表单 |
-| `views/DevicesView.vue` | 560 | 设备表格 + 自绘右键菜单 + 二次确认 |
-| `views/LogsView.vue` | 340 | 日志查看器 |
-| `views/SettingsView.vue` | 800 | 设置（5 个分区） |
-| `views/AboutView.vue` | 210 | 关于 |
+|---|---:|---|
+| `App.vue` | 203 | 布局 + 事件订阅 + 主题应用 |
+| `layout/TitleBar.vue` | 172 | 自绘窗口控件；`data-tauri-drag-region` 拖动；关闭走自定义命令以遵守「关闭行为」设置 |
+| `layout/Sidebar.vue` | 236 | 导航；选中项用左侧 2px 强调条 + 淡背景；底部显示连接状态与设备码 |
+| `StatusOrb.vue` | 247 | 连接状态指示器；SVG 描边进度环；4 种状态各自不同的动效 |
+| `ui/AppButton.vue` | 171 | 5 种变体 × 3 种尺寸；按压下沉 0.5px 而非夸张缩放 |
+| `ui/AppCard.vue` | 81 | 卡片容器 |
+| `ui/AppInput.vue` | 188 | 聚焦光晕、错误态、密码显示切换、Enter 提交 |
+| `ui/AppSwitch.vue` | 107 | 开关 |
+| `ui/AppModal.vue` | 144 | 弹窗；Esc 关闭、遮罩关闭、进出场动画 |
+| `ui/AppToasts.vue` | 107 | 通知；左侧 2px 色条区分严重程度 |
+| `views/DashboardView.vue` | 738 | 总览 |
+| `views/NetworksView.vue` | 553 | 网络管理 + 创建/加入表单 |
+| `views/DevicesView.vue` | 740 | 设备表格 + 自绘右键菜单 + 二次确认 |
+| `views/LogsView.vue` | 444 | 日志查看器 |
+| `views/SettingsView.vue` | 979 | 设置（5 个分区） |
+| `views/AboutView.vue` | 262 | 关于 |
 
-**前端规模**：Vue SFC 4,798 行 + TypeScript 444 行 + CSS 375 行。
+**前端规模（实测）**：23 个文件、**6,334 行**、157,485 字节：
+
+| 类型 | 文件数 | 行数 | 字节 |
+|---|---:|---:|---:|
+| `.vue` | 16 | 5,372 | 132,442 |
+| `.ts` | 5 | 535 | 15,730 |
+| `.css` | 2 | 427 | 9,313 |
 
 ### 设计体系
 
-`tokens.css` 里 128 个变量，全部颜色/间距/圆角/动效都从这里派生：
+`tokens.css` 里 65 个变量名（深浅色共 99 处声明），全部颜色/间距/圆角/动效都从这里派生：
 
 ```css
 :root {
@@ -427,7 +442,7 @@ Chromium 渲染进程、GPU 进程、网络进程各占一块。这是选择 Tau
 | 项目 | 原因 |
 |---|---|
 | **交互级人工验收** | 我只能验证「窗口能起来、内存正常」；无法点击每个按钮确认视觉与交互。需要你在 Windows 上实际操作一遍 |
-| **多分辨率实拍** | 代码里写了 4 档断点（≤860 / ≤900 / ≤960 / ≤1080），但**没有在 900×600、1024×768、1280×720、1920×1080 四档下逐一截图核对** |
+| **多分辨率实拍** | 代码里有 5 个断点（860 / 900 / 960 / 1000 / 1080 px），但**没有在 900×600、1024×768、1280×720、1920×1080 四档下逐一截图核对**。900×600 时纵向空间偏紧，日志页用了 `calc(100vh - 250px)`，这一档最需要人工确认 |
 | **Windows 缩放比例** | 125% / 150% / 200% 下的实际显示效果未验证 |
 | **真实组网端到端** | 需要两台机器连同一个 supernode 才能验证加入/踢人/延迟；本机只能验证服务端协议应答 |
 | **x86（32 位）安装包** | 本机缺 i686 mingw 的 C 运行库，`i686-pc-windows-msvc` 也未装 C++ 工具链。CI 已配置该 job，但尚未实际跑过 |
@@ -461,9 +476,9 @@ Chromium 渲染进程、GPU 进程、网络进程各占一块。这是选择 Tau
 
 | 项 | 位置 |
 |---|---|
-| 新 UI 源码 | `windows-client/src/`（24 个文件，5,617 行） |
+| 新 UI 源码 | `windows-client/src/`（23 个文件，6,334 行） |
 | Tauri 配置 | `windows-client/src-tauri/tauri.conf.json` |
-| Rust 后端 | `windows-client/src-tauri/src/`（13 个文件） |
+| Rust 后端 | `windows-client/src-tauri/src/`（15 个文件，4,573 行） |
 | 前后端接口 | `src-tauri/src/commands/mod.rs` + `src/services/bridge.ts` |
 | 深/浅色主题 | `src/styles/tokens.css` |
 | 动画 | `src/styles/global.css` + 各组件 `scoped` 样式 |
