@@ -33,6 +33,13 @@ pub struct Snapshot {
     pub banned: Vec<String>,
     /// 当前网络绑定的虚拟网卡名（诊断用）
     pub adapter_name: String,
+    /// 已发送的数据面载荷字节数（不含帧头/加密开销）
+    ///
+    /// 用 `Arc<AtomicU64>` 而不是普通 u64：网络线程每包都要累加，
+    /// 走原子量可以避免为了计数去锁整个 Snapshot。
+    pub sent_bytes: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// 已接收的数据面载荷字节数
+    pub recv_bytes: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub enum Cmd {
@@ -133,19 +140,12 @@ fn run_capture(cmd: &mut std::process::Command) -> (i32, String) {
     }
 }
 
+/// 记录一条日志。
+///
+/// 统一走 `logs::record`：写文件 + 进内存环形缓冲 + 推事件通道，
+/// 因此前端日志页面能实时看到网络层的全部输出，无需各处单独接线。
 pub fn log_line(msg: &str) {
-    if let Ok(base) = std::env::var("APPDATA") {
-        let dir = std::path::PathBuf::from(base).join("Veyra");
-        let _ = std::fs::create_dir_all(&dir);
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("engine.log"))
-        {
-            let _ = writeln!(f, "{msg}");
-        }
-    }
+    let _ = crate::logs::record(msg);
 }
 
 /// 取本机出口 IPv4（同局域网直连用）
@@ -286,6 +286,20 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
         }
     };
     let psk = keys.data_key;
+
+    // 流量计数器的 Arc 只取一次，之后每包都用原子量累加，
+    // 不去锁 Snapshot（否则高包率下会明显拖慢转发）。
+    let (sent_bytes, recv_bytes) = {
+        let g = snap.lock();
+        match g {
+            Ok(s) => (s.sent_bytes.clone(), s.recv_bytes.clone()),
+            Err(_) => (
+                std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            ),
+        }
+    };
+
     // 身份密钥由 main.rs 从 Windows DPAPI 保护的存储里加载后传进来
     let identity = crate::identity_store::load_or_create();
     log_line(&format!(
@@ -522,6 +536,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                     }
                 }
             }
+            let fanout = ids.len() as u64;
             for id in ids {
                 if let Some(p) = peers.get(&id) {
                     let direct = p.direct_until.map(|t| t > now).unwrap_or(false);
@@ -535,6 +550,12 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                     let _ = udp.send_to(&P::wrap_route(id, &sealed), sup);
                 }
             }
+            // 一次局域网帧可能发给多个对端；按「发出去的份数」计数，
+            // 与网卡上的实际出流量一致。
+            sent_bytes.fetch_add(
+                (payload.len() as u64).saturating_mul(fanout),
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
 
         // 隧道 -> 本地：阻塞等第一个包（最长 200ms，空闲几乎不耗 CPU），随后 1ms 超时批量收
@@ -555,6 +576,12 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                         if let Some(f) = P::open(&psk, inner) {
                             match f.kind {
                                 P::KIND_DATA | P::KIND_DATA_L3 => {
+                                    // 只统计真实的数据面载荷，不含帧头与加密开销，
+                                    // 这样界面上显示的「速度」与用户理解的流量一致。
+                                    recv_bytes.fetch_add(
+                                        f.body.len() as u64,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
                                     wn.send(&f.body);
                                 }
                                 P::KIND_PING => {

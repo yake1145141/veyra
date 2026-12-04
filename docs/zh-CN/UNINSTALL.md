@@ -116,7 +116,7 @@ sudo groupdel veyra 2>/dev/null || true
 ### 2.7 清理运行时文件
 
 ```bash
-sudo rm -f /run/veyra-admin.sock
+sudo rm -f /run/veyra/admin.sock
 ```
 
 ### 2.8 关闭防火墙端口

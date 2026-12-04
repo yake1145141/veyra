@@ -65,7 +65,7 @@ w32tm /resync
 
 ```bash
 echo '{"cmd":"reauthorize","net":"网络名","device":"VY-XXXX-XXXX"}' \
-  | sudo socat - UNIX-CONNECT:/run/veyra-admin.sock
+  | sudo socat - UNIX-CONNECT:/run/veyra/admin.sock
 ```
 
 ### 1.5 提示「设备身份与登记记录不一致」
@@ -74,7 +74,7 @@ echo '{"cmd":"reauthorize","net":"网络名","device":"VY-XXXX-XXXX"}' \
 
 ```bash
 # 查看服务端记录的公钥
-echo '{"cmd":"devices","net":"网络名"}' | sudo socat - UNIX-CONNECT:/run/veyra-admin.sock
+echo '{"cmd":"devices","net":"网络名"}' | sudo socat - UNIX-CONNECT:/run/veyra/admin.sock
 ```
 
 如果确认是你的设备身份文件损坏，删除它重新生成（会成为新设备，需重新授权）：

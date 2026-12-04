@@ -98,7 +98,7 @@ relay_mbps_per_peer = 0.0    # 每设备独立限速，0 = 用全局值
 relay_burst_s = 0.1          # 令牌桶容量（秒）
 
 metrics_bind = "127.0.0.1:9177"          # 仅本机
-admin_socket = "/run/veyra-admin.sock"   # 仅本机
+admin_socket = "/run/veyra/admin.sock"   # 仅本机
 
 peer_idle_s = 15
 max_peers = 10000
@@ -149,10 +149,10 @@ curl -s 127.0.0.1:9177/metrics | python3 -m json.tool
 
 ## 八、管理接口
 
-Unix socket `/run/veyra-admin.sock`，权限 `0600`，一行一个 JSON：
+Unix socket `/run/veyra/admin.sock`，权限 `0600`，一行一个 JSON：
 
 ```bash
-SOCK=/run/veyra-admin.sock
+SOCK=/run/veyra/admin.sock
 
 echo '{"cmd":"nets"}'      | sudo socat - UNIX-CONNECT:$SOCK   # 网络与在线设备
 echo '{"cmd":"devices","net":"mynet"}' | sudo socat - UNIX-CONNECT:$SOCK

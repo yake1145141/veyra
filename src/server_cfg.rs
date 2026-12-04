@@ -107,7 +107,10 @@ fn d_metrics() -> String {
     "127.0.0.1:9177".into()
 }
 fn d_admin() -> String {
-    "/run/veyra-admin.sock".into()
+    // 放在 /run/veyra/ 而不是 /run/ 根下：systemd 的 RuntimeDirectory=veyra
+    // 会创建该目录并交给服务用户，而 /run 本身是 root:root 755，
+    // 服务用户无权在其中创建 socket。
+    "/run/veyra/admin.sock".into()
 }
 fn d_idle() -> u64 {
     15

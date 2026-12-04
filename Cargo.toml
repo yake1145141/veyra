@@ -25,9 +25,17 @@ veyra-core = { path = "core" }
 libc = "0.2"
 
 [workspace]
-members = ["core", "windows-client"]
-# Android 核心是独立 crate（用 NDK 工具链交叉编译），不并入桌面工作区
-exclude = ["android/core"]
+members = ["core"]
+# 独立 crate，不并入桌面工作区：
+#   * android/core —— 用 NDK 工具链交叉编译
+#   * windows-client/src-tauri —— Tauri 应用，需要先构建前端产物；
+#     并入工作区会让 `cargo check` 在没有 dist/ 时失败
+#   * windows-client-legacy —— 已弃用的 Win32 客户端，仅作迁移参考
+exclude = [
+    "android/core",
+    "windows-client/src-tauri",
+    "windows-client-legacy",
+]
 
 # profile 必须声明在工作区根，写在成员 crate 里会被忽略
 [profile.release]

@@ -212,11 +212,11 @@ relay_burst_s = 0.1         # 桶容量（秒），越小越平滑
 
 ## 13. 管理接口（1.0.0 新增吊销能力）
 
-Unix socket `/run/veyra-admin.sock`，权限 `0600`（仅 root 可读写）。
+Unix socket `/run/veyra/admin.sock`，权限 `0600`（仅 root 可读写）。
 一行一个 JSON 请求。
 
 ```bash
-SOCK=/run/veyra-admin.sock
+SOCK=/run/veyra/admin.sock
 
 # 列出所有网络与在线设备
 echo '{"cmd":"nets"}' | sudo socat - UNIX-CONNECT:$SOCK
@@ -238,7 +238,7 @@ echo '{"cmd":"unban","net":"my-net","device":"VY-XXXX-XXXX"}' | sudo socat - UNI
 没有 `socat` 时可用 `nc`：
 
 ```bash
-echo '{"cmd":"nets"}' | sudo nc -U /run/veyra-admin.sock
+echo '{"cmd":"nets"}' | sudo nc -U /run/veyra/admin.sock
 ```
 
 ### 吊销 vs 封禁：务必理解区别

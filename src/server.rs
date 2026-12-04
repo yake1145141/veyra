@@ -189,6 +189,11 @@ pub struct Cfg {
     /// 绑定名称是为了防止「把 A 服务器的挑战应答搬到 B 服务器」的替换攻击：
     /// 客户端会把期望的名称一起验签。
     pub server_name: String,
+    /// 管理接口 Unix socket 路径（仅本机可访问）。
+    ///
+    /// 必须来自配置而不是硬编码：systemd 的 `RuntimeDirectory` 会把目录
+    /// 交给服务用户，路径需要与之匹配，否则会因权限不足绑定失败。
+    pub admin_socket: String,
 }
 
 impl Cfg {
@@ -645,7 +650,14 @@ pub fn run(cfg: Cfg) -> Result<()> {
         let i = inner.clone();
         let sd = cfg.state_dir.clone();
         let id = srv_identity.clone();
-        std::thread::spawn(move || admin_socket("/run/veyra-admin.sock", i, sd, id));
+        // 路径来自配置：systemd 的 RuntimeDirectory 决定目录归属，
+        // 硬编码会与部署方式脱节（曾因此导致 Permission denied）
+        let sock = cfg.admin_socket.clone();
+        if sock.trim().is_empty() {
+            println!("[admin] 配置为空，已关闭管理接口");
+        } else {
+            std::thread::spawn(move || admin_socket(&sock, i, sd, id));
+        }
     }
 
     if cfg.metrics_port > 0 {

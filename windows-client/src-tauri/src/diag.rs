@@ -9,8 +9,6 @@ use std::os::windows::process::CommandExt;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 
-use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::engine::Snapshot;
 
@@ -123,8 +121,8 @@ fn collect_system() -> String {
         env!("CARGO_PKG_VERSION"),
         if cfg!(target_pointer_width = "32") { 32 } else { 64 }
     ));
-    out.push_str(&format!("管理员权限  : {}\n", unsafe {
-        crate::is_elevated()
+    out.push_str(&format!("管理员权限  : {}\n", {
+        crate::services::is_elevated()
     }));
     out.push_str(&format!("命令行参数  : {:?}\n", std::env::args().collect::<Vec<_>>()));
     if let Ok(p) = std::env::current_exe() {
@@ -502,8 +500,12 @@ pub fn collect_runtime(nets: &[(String, bool)], snaps: &[(String, Snapshot)]) ->
     s
 }
 
-/// 写出报告并提示用户；返回文件路径
-pub fn save_and_show(body: &str, hwnd: HWND) -> PathBuf {
+/// 写出报告；返回文件路径。
+///
+/// 与 0.7.x 的差异：**不再弹 MessageBox**，也不在这里决定是否打开文件夹。
+/// 路径返回给前端，由 Vue 显示 toast 并提供「打开文件夹」按钮——
+/// 这样诊断功能不再依赖任何 Win32 原生控件。
+pub fn save_report(body: &str) -> PathBuf {
     let dir = app_dir();
     let _ = std::fs::create_dir_all(&dir);
     let ts = stamp_str();
@@ -517,23 +519,12 @@ pub fn save_and_show(body: &str, hwnd: HWND) -> PathBuf {
             let _ = std::fs::write(desk.join(format!("Veyra诊断-{ts}.txt")), body);
         }
     }
-
-    let msg = format!(
-        "诊断信息已生成：\n\n{}\n\n同时复制到了桌面（Veyra诊断-*.txt）。\n请把这个文件发回。\n\n现在要打开所在文件夹吗？",
-        path.display()
-    );
-    unsafe {
-        let r = MessageBoxW(
-            hwnd,
-            w(&msg).as_ptr(),
-            w("Veyra 诊断").as_ptr(),
-            MB_YESNO | MB_ICONINFORMATION,
-        );
-        if r == IDYES {
-            let _ = std::process::Command::new("explorer.exe")
-                .arg(format!("/select,{}", path.display()))
-                .spawn();
-        }
-    }
     path
+}
+
+/// 在资源管理器中选中某个文件（纯系统集成，不绘制任何界面）。
+pub fn reveal_in_explorer(path: &std::path::Path) {
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", path.display()))
+        .spawn();
 }

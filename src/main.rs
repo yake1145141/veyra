@@ -28,15 +28,13 @@ mod wire;
 
 /// 内置默认服务器地址。
 ///
-/// 1.0.0 起**故意留空**：客户端不硬编码任何运营方的服务器，用户必须显式指定
-/// （`--supernode` / `--server` / `VEYRA_SERVER`）。空字符串会在需要时产生一条
-/// 明确的错误提示，而不是悄悄连到别人的服务器。
-///
-/// 如果你要为自己的用户提供一个默认值，改这一行即可，无需改其他代码。
-const DEFAULT_SUP: &str = "";
+/// 这是**默认值，不是唯一选项**：用户可以用 `--supernode` / `--server` /
+/// `VEYRA_SERVER` / 配置文件覆盖它；自托管部署方也可以直接改这一行。
+/// 客户端不会把地址写死到无法修改。
+const DEFAULT_SUP: &str = "38.175.202.200:7777";
 
-/// 示例地址，仅用于错误提示与文档，不会被当作真实地址使用。
-const SUP_EXAMPLE: &str = "vpn.example.com:7777";
+/// 示例地址，仅用于错误提示与文档。
+const SUP_EXAMPLE: &str = "38.175.202.200:7777";
 
 #[derive(Parser, Debug)]
 #[command(name = "veyra", version, about = "Veyra —— 自建虚拟局域网（服务端可自托管）", arg_required_else_help = true)]
@@ -311,19 +309,35 @@ fn ctl(req: serde_json::Value) -> Result<String> {
 }
 
 /// 以 `veyra-server` 名字启动时，等价于 `veyra supernode`
+///
+/// 幂等：如果调用方已经显式写了 `supernode`，就不再重复插入。
+/// 否则 `veyra-server supernode --config x` 会变成
+/// `veyra-server supernode supernode --config x`，被 clap 判为多余参数
+/// 而直接退出——systemd 单元与 Dockerfile 里用的都是显式形式，
+/// 不做幂等处理会导致服务起不来。
 fn server_mode_args() -> Option<Vec<String>> {
-    let a0 = std::env::args().next().unwrap_or_default();
+    let mut it = std::env::args();
+    let a0 = it.next().unwrap_or_default();
     let name = std::path::Path::new(&a0)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    if name == "veyra-server" {
-        let mut v: Vec<String> = vec![a0, "supernode".into()];
-        v.extend(std::env::args().skip(1));
-        Some(v)
-    } else {
-        None
+    if name != "veyra-server" {
+        return None;
     }
+
+    let rest: Vec<String> = it.collect();
+    let already = rest
+        .first()
+        .map(|s| s == "supernode")
+        .unwrap_or(false);
+
+    let mut v: Vec<String> = vec![a0];
+    if !already {
+        v.push("supernode".into());
+    }
+    v.extend(rest);
+    Some(v)
 }
 
 fn main() -> Result<()> {
@@ -408,6 +422,7 @@ fn main() -> Result<()> {
                 relay_mbps_per_peer: check.relay_mbps_per_peer,
                 relay_burst_s: check.relay_burst_s,
                 server_name: check.server_name.clone(),
+                admin_socket: check.admin_socket.clone(),
             })?;
         }
 

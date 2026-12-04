@@ -82,13 +82,16 @@ veyra ping 100.64.0.3 # 测延迟
 | `veyra supernode --config <文件>` | 启动服务端 |
 | `veyra admin <nets\|devices\|revoke\|...>` | 服务端本机管理（需 root） |
 
-服务器地址优先级：`--supernode` > `--server` > 环境变量 `VEYRA_SERVER` > 内置默认。
+服务器地址优先级：`--supernode` > `--server` > 环境变量 `VEYRA_SERVER` > 配置文件 > 内置默认。
 
-**内置默认为空。** 1.0.0 不硬编码任何运营方的服务器地址：没指定时 `veyra join`
-会报错并提示如何指定，而不是悄悄连到别人的服务器。要给自己用户一个默认值，
-改 `src/main.rs` 的 `DEFAULT_SUP` 一处即可。
+**内置默认是 `38.175.202.200:7777`。** 这是**默认值而不是唯一选项**：
 
-自动更新同理：不内置任何更新站点，设置 `VEYRA_UPDATE_BASE` 才会检查更新。
+* 用户可以用上面任何一种方式覆盖它，不需要重新编译；
+* 自托管部署方改 `src/main.rs` 的 `DEFAULT_SUP`（以及 Windows 端的
+  `DEFAULT_SERVER`、Android 端的 `SUPERNODE`）一处即可换成自己的地址；
+* 客户端不会把地址写死到无法修改。
+
+自动更新则**没有**内置站点：设置 `VEYRA_UPDATE_BASE` 才会检查更新。
 
 ## 安全模型
 

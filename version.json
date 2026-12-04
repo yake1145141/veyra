@@ -8,16 +8,16 @@
   "windows": {
     "x64": {
       "url": "/download/veyra-win-x64.exe",
-      "size": 1074688,
-      "sha256": "c3b199dd9e0b8ca8193fb316d88313825b692b0095798e813bd67d2898bffc33",
+      "size": 5851136,
+      "sha256": "876f587171d3ba3b7c82c75670bb77742ccaa4cc3f982f06911705741337a358",
       "note": "未做代码签名，首次运行会触发 SmartScreen 警告"
     }
   },
   "android": {
     "version": "1.0.0",
     "url": "/download/veyra-android-1.0.0.apk",
-    "size": 6897114,
-    "sha256": "10846868a41c512b20a73f70da8424b45836b451322dbc77bc0a48fe5bd100e8",
+    "size": 6897111,
+    "sha256": "925c263675c563afcbe226f52a1a8ab0b8f41e48b5322d2daf01a52540d81381",
     "min_sdk": 24,
     "abis": [
       "arm64-v8a",
@@ -29,13 +29,13 @@
   "linux": {
     "amd64": {
       "url": "/download/veyra-linux-amd64",
-      "size": 2112240,
-      "sha256": "12a8b0e8c86ceaab7afa0577ac60ed8eb3c23dc71b6c0eb838a12fb798e9400b"
+      "size": 2113200,
+      "sha256": "1b98a5ac804096f397bbbd4df0b20930fbc6275e36a003e4be95ff891e5e1211"
     },
     "arm64": {
       "url": "/download/veyra-linux-arm64",
-      "size": 1738152,
-      "sha256": "945401678052be0ca4e14bba66f5e5da4cff297d12bf40cfbfccc159463918d7"
+      "size": 1738968,
+      "sha256": "94200b30af623f933d6f6242f4868809b5ad09f134328c963d34f9ec92e860fe"
     },
     "_comment": "musl 静态链接，不依赖目标机 glibc 版本"
   },

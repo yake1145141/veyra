@@ -27,7 +27,7 @@ state_dir = "/var/lib/veyra"
 metrics_bind = "127.0.0.1:9177"
 
 # 管理接口：仅本机可访问的 Unix socket，靠文件权限隔离。
-admin_socket = "/run/veyra-admin.sock"
+admin_socket = "/run/veyra/admin.sock"
 
 # ---------------------------------------------------------------- 中继
 

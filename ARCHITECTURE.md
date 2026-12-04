@@ -219,7 +219,7 @@ veyra device                               # 查看设备码
 | 封禁 | 踢人即封禁；`unban` 解封 |
 | 状态持久化 | `--state-dir` 下 `state.json`，重启不丢网络与设备↔IP 绑定 |
 | 指标 | `--metrics-port`（默认 9177）暴露 `networks / peers / relayed / dropped_rate / regs / rejected / uptime_s` |
-| 管理接口 | `/run/veyra-admin.sock`（0600，仅 root）：`nets` / `bans` / `unban` / `ban` |
+| 管理接口 | `/run/veyra/admin.sock`（0600，仅 root）：`nets` / `bans` / `unban` / `ban` |
 | 报文分片 | 大于 1200 字节的控制消息自动切片发送，客户端重组 |
 
 ---

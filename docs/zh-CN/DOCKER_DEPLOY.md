@@ -92,11 +92,11 @@ curl -s http://127.0.0.1:9177/metrics | python3 -m json.tool
 
 ```bash
 docker compose exec veyra-server sh -c \
-  'echo "{\"cmd\":\"nets\"}" | nc -U /run/veyra-admin.sock'
+  'echo "{\"cmd\":\"nets\"}" | nc -U /run/veyra/admin.sock'
 
 # 吊销设备
 docker compose exec veyra-server sh -c \
-  'echo "{\"cmd\":\"revoke\",\"net\":\"my-net\",\"device\":\"VY-XXXX-XXXX\"}" | nc -U /run/veyra-admin.sock'
+  'echo "{\"cmd\":\"revoke\",\"net\":\"my-net\",\"device\":\"VY-XXXX-XXXX\"}" | nc -U /run/veyra/admin.sock'
 ```
 
 ⚠️ 镜像基于 `debian:bookworm-slim`，包含 `nc`（netcat-openbsd 未预装时请用
@@ -104,10 +104,10 @@ docker compose exec veyra-server sh -c \
 
 ```yaml
 volumes:
-  - /run/veyra-admin.sock:/run/veyra-admin.sock
+  - /run/veyra/admin.sock:/run/veyra/admin.sock
 ```
 
-然后在宿主机上直接 `echo '{"cmd":"nets"}' | nc -U /run/veyra-admin.sock`。
+然后在宿主机上直接 `echo '{"cmd":"nets"}' | nc -U /run/veyra/admin.sock`。
 
 ## 8. 备份与恢复
 

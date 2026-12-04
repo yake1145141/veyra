@@ -177,7 +177,7 @@ mac_key = HKDF-SHA256(data_key, info="veyra/fwd/v1/handshake-mac")
 ```toml
 bind = "0.0.0.0:7777"        relay_mbps = 20.0
 state_dir = "/var/lib/veyra"  metrics_bind = "127.0.0.1:9177"
-admin_socket = "/run/veyra-admin.sock"
+admin_socket = "/run/veyra/admin.sock"
 peer_idle_s = 15              tcp_fallback = true
 log_level = "info"            server_name = "<主机名>"
 max_peers = 10000             max_devices_per_net = 253
@@ -204,7 +204,7 @@ relay_mbps_per_peer = 0.0     relay_burst_s = 0.1
 
 ### 4.3 管理接口
 
-`/run/veyra-admin.sock`（`0600`）：
+`/run/veyra/admin.sock`（`0600`）：
 
 * `nets` —— 列出网络与在线设备
 * `devices` —— 列出已登记设备（公钥、吊销状态、首次登记时间）
