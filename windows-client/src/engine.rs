@@ -184,9 +184,127 @@ fn set_note(snap: &Arc<Mutex<Snapshot>>, s: &str) {
     }
 }
 
+/// 向服务端查询网络公开参数（盐）。
+///
+/// 盐是 Argon2id 的公开输入，必须先拿到才能派生密钥。
+/// 返回 `(salt_hex, 网络是否已存在, 服务端协议版本)`。
+fn fetch_net_info(sup: SocketAddr, net: &str) -> Result<(String, bool, u16), String> {
+    let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("绑定临时端口失败: {e}"))?;
+    sock.set_read_timeout(Some(Duration::from_secs(3)))
+        .map_err(|e| format!("设置超时失败: {e}"))?;
+
+    let m = Ctrl::NetInfo { net: net.to_string() };
+    let b = serde_json::to_vec(&m).map_err(|e| format!("序列化失败: {e}"))?;
+    sock.send_to(&b, sup).map_err(|e| format!("发送失败: {e}"))?;
+
+    let mut buf = [0u8; 4096];
+    // 服务端可能回别的报文，最多等几次
+    for _ in 0..16 {
+        match sock.recv_from(&mut buf) {
+            Ok((n, from)) if from == sup => {
+                if let Ok(Ctrl::NetInfoReply { salt, exists, proto, .. }) =
+                    serde_json::from_slice::<Ctrl>(&buf[..n])
+                {
+                    return Ok((salt, exists, proto));
+                }
+            }
+            Ok(_) => continue,
+            Err(e) => return Err(format!("等待服务端响应失败: {e}")),
+        }
+    }
+    Err("服务端未返回网络参数".into())
+}
+
 fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
-    let psk = P::data_key(&cfg.net, &cfg.password);
-    let auth = P::auth_proof(&cfg.net, &cfg.password);
+    // 先向服务端取网络盐，再走 Argon2id 派生。
+    // 顺序不能颠倒：没有盐就无法派生出与服务端一致的密钥。
+    let sup_pre: SocketAddr = match cfg.supernode.to_socket_addrs().ok().and_then(|mut i| i.next()) {
+        Some(a) => a,
+        None => {
+            let msg = format!("服务器地址无法解析: {}", cfg.supernode);
+            log_line(&format!("[{}] {msg}", cfg.net));
+            set_note(&snap, &msg);
+            if let Ok(mut g) = snap.lock() {
+                g.running = false;
+                g.err = Some(msg);
+            }
+            return;
+        }
+    };
+
+    let (salt_hex, net_exists, server_proto) = match fetch_net_info(sup_pre, &cfg.net) {
+        Ok(v) => v,
+        Err(e) => {
+            let msg = format!("查询网络参数失败: {e}");
+            log_line(&format!("[{}] {msg}", cfg.net));
+            set_note(&snap, &msg);
+            if let Ok(mut g) = snap.lock() {
+                g.running = false;
+                g.err = Some(msg);
+            }
+            return;
+        }
+    };
+
+    if server_proto < P::PROTO_VERSION {
+        let msg = format!(
+            "服务端协议版本 {server_proto} 过旧，本客户端需要 {}，请联系服务端管理员升级",
+            P::PROTO_VERSION
+        );
+        log_line(&format!("[{}] {msg}", cfg.net));
+        set_note(&snap, &msg);
+        if let Ok(mut g) = snap.lock() {
+            g.running = false;
+            g.err = Some(msg);
+        }
+        return;
+    }
+
+    let salt_hex = if net_exists && !salt_hex.is_empty() {
+        salt_hex
+    } else {
+        hex::encode(P::gen_salt())
+    };
+    let salt = match hex::decode(&salt_hex) {
+        Ok(raw) if raw.len() == P::SALT_LEN => {
+            let mut s = [0u8; P::SALT_LEN];
+            s.copy_from_slice(&raw);
+            s
+        }
+        _ => {
+            let msg = "服务端返回的盐格式非法".to_string();
+            log_line(&format!("[{}] {msg}", cfg.net));
+            set_note(&snap, &msg);
+            if let Ok(mut g) = snap.lock() {
+                g.running = false;
+                g.err = Some(msg);
+            }
+            return;
+        }
+    };
+
+    let keys = match P::derive_keys(&cfg.net, &cfg.password, &salt, P::NetworkParams::DEFAULT) {
+        Ok(k) => k,
+        Err(e) => {
+            let msg = format!("密钥派生失败: {e}");
+            log_line(&format!("[{}] {msg}", cfg.net));
+            set_note(&snap, &msg);
+            if let Ok(mut g) = snap.lock() {
+                g.running = false;
+                g.err = Some(msg);
+            }
+            return;
+        }
+    };
+    let psk = keys.data_key;
+    // 身份密钥由 main.rs 从 Windows DPAPI 保护的存储里加载后传进来
+    let identity = crate::identity_store::load_or_create();
+    log_line(&format!(
+        "[{}] Argon2id 派生完成（协议 v{}）设备码={}",
+        cfg.net,
+        P::PROTO_VERSION,
+        identity.device_code()
+    ));
 
     let wn = match Wintun::create(&cfg.adapter) {
         Ok(w) => Arc::new(w),
@@ -376,15 +494,35 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
 
         let now = Instant::now();
         if now.duration_since(last_reg) >= Duration::from_secs(2) {
+            // 每次都用新的时间戳与 nonce，服务端才不会判为重放
+            let jr = veyra_core::auth::build_join_request(
+                &identity,
+                &keys,
+                &cfg.net,
+                veyra_core::identity::now_secs(),
+            );
             let m = Ctrl::Reg {
-                device: cfg.device.clone(),
+                proto: P::PROTO_VERSION,
+                device: identity.device_code(),
                 name: my_name.clone(),
                 net: cfg.net.clone(),
-                auth: auth.clone(),
+                auth: Some(P::JoinAuth {
+                    pubkey: hex::encode(jr.challenge.public_key),
+                    ts: jr.challenge.timestamp,
+                    nonce: hex::encode(jr.challenge.nonce),
+                    proof: hex::encode(jr.password_proof),
+                    sig: hex::encode(jr.signature),
+                }),
                 mode: "l3".into(),
                 tcp_port: cfg.port + 1,
                 create: true,
                 locals: local_addrs(cfg.port),
+                verify_key: if !net_exists {
+                    Some(hex::encode(keys.verify_key))
+                } else {
+                    None
+                },
+                salt: if !net_exists { Some(salt_hex.clone()) } else { None },
             };
             if let Ok(b) = serde_json::to_vec(&m) {
                 let _ = udp.send_to(&b, sup);

@@ -4,7 +4,6 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub const MAGIC: &[u8; 2] = b"RV";
 pub const ROUTE_MAGIC: &[u8; 2] = b"RR";
@@ -85,41 +84,17 @@ pub fn is_bcast(p: &[u8]) -> bool {
 }
 
 // ---------- 身份与密钥派生 ----------
+//
+// 1.0.0 起密钥派生统一由 `veyra-core` 提供（Argon2id + HKDF 域分离），
+// 不再在客户端里各写一份 SHA256。这里只保留数据面的封装。
 
-pub fn data_key(net: &str, password: &str) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(b"veyra-data");
-    h.update(password.as_bytes());
-    h.update(net.as_bytes());
-    let d = h.finalize();
-    let mut k = [0u8; 32];
-    k.copy_from_slice(&d);
-    k
-}
-
-pub fn auth_proof(net: &str, password: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(b"veyra-auth");
-    h.update(password.as_bytes());
-    h.update(net.as_bytes());
-    hex::encode(h.finalize())
-}
-
-pub fn gen_device_code() -> String {
-    use rand::Rng;
-    const ALPH: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let mut r = rand::thread_rng();
-    let mut s = String::from("VY-");
-    for i in 0..8 {
-        if i == 4 {
-            s.push('-');
-        }
-        s.push(ALPH[r.gen_range(0..ALPH.len())] as char);
-    }
-    s
-}
+pub use veyra_core::identity::DeviceIdentity;
+pub use veyra_core::kdf::{derive_keys, gen_salt, DerivedKeys, NetworkParams, SALT_LEN};
 
 // ---------- 控制面 ----------
+
+/// 控制面协议版本（与 Linux 端、服务端保持一致）。
+pub const PROTO_VERSION: u16 = 2;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PeerInfo {
@@ -138,15 +113,28 @@ pub struct PeerInfo {
     pub locals: Vec<String>,
 }
 
+/// 签名注册材料（与服务端 `JoinAuth` 字段一一对应）。
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct JoinAuth {
+    pub pubkey: String,
+    pub ts: u64,
+    pub nonce: String,
+    pub proof: String,
+    pub sig: String,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "t")]
 pub enum Ctrl {
     #[serde(rename = "reg")]
     Reg {
+        #[serde(default)]
+        proto: u16,
         device: String,
         name: String,
         net: String,
-        auth: String,
+        #[serde(default)]
+        auth: Option<JoinAuth>,
         #[serde(default)]
         mode: String,
         #[serde(default)]
@@ -155,6 +143,10 @@ pub enum Ctrl {
         create: bool,
         #[serde(default)]
         locals: Vec<String>,
+        #[serde(default)]
+        verify_key: Option<String>,
+        #[serde(default)]
+        salt: Option<String>,
     },
     #[serde(rename = "peers")]
     Peers {
@@ -170,7 +162,22 @@ pub enum Ctrl {
         #[serde(default)]
         err: Option<String>,
         #[serde(default)]
+        err_code: Option<String>,
+        #[serde(default)]
         banned: Vec<String>,
+        #[serde(default)]
+        salt: Option<String>,
+    },
+    /// 查询网络公开参数（盐）
+    #[serde(rename = "netinfo")]
+    NetInfo { net: String },
+    #[serde(rename = "netinfo_ok")]
+    NetInfoReply {
+        net: String,
+        exists: bool,
+        #[serde(default)]
+        salt: String,
+        proto: u16,
     },
     #[serde(rename = "kick")]
     Kick { device: String },

@@ -25,4 +25,6 @@ veyra-core = { path = "core" }
 libc = "0.2"
 
 [workspace]
-members = ["core"]
+members = ["core", "windows-client"]
+# Android 核心是独立 crate（用 NDK 工具链交叉编译），不并入桌面工作区
+exclude = ["android/core"]

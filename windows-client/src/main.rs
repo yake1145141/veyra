@@ -3,6 +3,7 @@
 
 mod diag;
 mod engine;
+mod identity_store;
 mod protocol;
 mod update;
 mod wintun;
@@ -303,8 +304,11 @@ fn load_saved() -> Saved {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    if s.device.is_empty() {
-        s.device = protocol::gen_device_code();
+    // 设备码现在由 Ed25519 公钥派生，不再是随机字符串。
+    // `Saved.device` 保留只为兼容旧配置文件与界面展示。
+    let code = identity_store::load_or_create().device_code();
+    if s.device != code {
+        s.device = code;
     }
     if s.name.is_empty() {
         s.name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
