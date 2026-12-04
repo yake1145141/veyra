@@ -121,9 +121,14 @@ veyra ping 100.64.0.3 # 测延迟
 ## 从源码构建
 
 ```bash
-cargo build --release -p veyra       # 服务端 + Linux 客户端（同一二进制）
-cargo build --release -p veyra-win   # Windows 客户端
-cargo test -p veyra-core             # 71 个测试
+# 服务端 + Linux 客户端（同一二进制）
+cargo build --release -p veyra
+
+# Windows 客户端（Tauri 2 + Vue 3，需要 Node.js）
+cd windows-client && npm install && npx tauri build --bundles nsis
+
+# 核心测试（108 个）
+cargo test -p veyra-core
 ```
 
 详见 [docs/zh-CN/BUILD.md](docs/zh-CN/BUILD.md)。
@@ -131,15 +136,17 @@ cargo test -p veyra-core             # 71 个测试
 ## 目录结构
 
 ```
-core/              共享核心（veyra-core）：KDF、身份、认证、错误类型
+core/              共享核心（veyra-core）：KDF、身份、认证、前向保密、服务端身份
 src/main.rs        CLI 入口：join / status / supernode / admin ...
 src/server.rs      服务端：会合、中继、注册、限流、管理接口
 src/client.rs      Linux 客户端：poll 循环、L2/L3、三路链路
 src/wire.rs        帧编解码 + AEAD
 src/tap.rs         TAP(L2) / TUN(L3)
 src/server_cfg.rs  服务端配置加载与校验
-windows-client/    Windows 客户端（Wintun + 原生 Win32 UI）
-android/           Android 客户端（Kotlin UI + JNI 核心）
+windows-client/    Windows 客户端（Tauri 2 + Vue 3）
+  src-tauri/       Rust 后端：引擎、Wintun、命令层、事件桥
+  src/             Vue 3 前端：设计令牌、组件、六个页面
+android/           Android 客户端（Kotlin UI + JNI 核心 + VpnService）
 deploy/            systemd 单元、Caddyfile、运维脚本
 docs/zh-CN/        中文文档
 ```

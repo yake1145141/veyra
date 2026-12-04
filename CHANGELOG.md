@@ -9,6 +9,12 @@
 
 ### 破坏性变更
 
+- **Windows 客户端界面完全重写**：从 Win32 原生控件改为 **Tauri 2 + Vue 3**。
+  外观、交互、布局全部变化，不再有任何 Win32 控件绘制主界面。
+  旧的 `veyra-win.exe` 由新的 `veyra-desktop.exe` 取代；配置文件
+  `%APPDATA%\Veyra\config.json` **可以直接复用**（新字段都有默认值）。
+  Rust 网络引擎、Wintun 数据面、协议、身份存储均未改动。
+  安装包改用 NSIS（旧的是 Inno Setup），**建议先卸载旧版再安装**。
 - **协议版本从 1 升到 2**（`PROTO_VERSION = 2`）。0.7.8 客户端连接 1.0.0 服务端时会收到
   `err_code = "upgrade_required"` 并**停止重试**（归类为 `Fatal`），不再陷入无限重连。
   1.0.0 客户端连旧服务端会主动报 `server_outdated`。**升级时请先升级服务端，再升级客户端。**
@@ -59,6 +65,14 @@
 
 ### 新增
 
+- **Windows 客户端全新 UI**（Tauri 2 + Vue 3 + TypeScript）：
+  - 自绘标题栏、左侧导航、六个页面（总览/网络/设备/日志/设置/关于）
+  - 深浅色双主题，128 个设计令牌集中在 `tokens.css`，组件内无硬编码色值
+  - 页面切换、弹窗、菜单、列表、连接状态均有动效，130–300ms，
+    并跟随系统「减少动态效果」自动关闭
+  - 25 个 Tauri 命令 + 4 类事件；快照只在内容变化时才推送
+  - 引擎新增数据面字节计数器，上下行速度为真实测量值（非估算、非假数据）
+  - NSIS 安装包 2.03 MiB，含 `wintun.dll`，装完即用
 - **`veyra-core` 新增三个模块**：
   - `forward_secrecy` —— X25519 临时密钥交换、方向分离的握手 MAC、`DataKey` 枚举
   - `server_identity` —— 服务端 Ed25519 身份、指纹计算/归一化/校验、TOFU
@@ -118,6 +132,19 @@
 - 清除编译警告：未使用的 `c_ulong` 导入、未使用的 `route_hdr` 变量。
 - **TCP 回退监听跟随 `bind` 的主机地址**：此前固定绑定 `0.0.0.0`，
   配置成 `127.0.0.1` 时仍会在所有接口上开放端口。
+- **`veyra-server supernode ...` 启动失败**（部署时发现）：二进制按 argv[0]
+  为 `veyra-server` 时会自动注入 `supernode` 子命令，而 systemd 单元与 Dockerfile
+  又显式传了一次，变成 `veyra-server supernode supernode ...`，被 clap 判为多余参数
+  直接退出。注入逻辑改为**幂等**：调用方已写 `supernode` 就不再重复插入。
+- **管理接口 socket 绑定失败（Permission denied）**：代码里硬编码
+  `/run/veyra-admin.sock`，但 `/run` 是 `root:root 755`，服务用户无权在其中建
+  socket（systemd 的 `ReadWritePaths` 只改挂载属性，不改 Unix 权限）。
+  改为读配置项 `admin_socket`，默认路径改到 `/run/veyra/admin.sock`，
+  并在单元里加 `RuntimeDirectory=veyra` 让目录归属服务用户。
+- **`StartLimitIntervalSec` 放错 section**：写在 `[Service]` 里会被 systemd 忽略
+  并告警，已移到 `[Unit]`。
+- **`veyra-desktop` 安装包的 publisher 被推导成标识符片段**（如 `axzt`）：
+  在 `tauri.conf.json` 里显式声明 `bundle.publisher` 与 `copyright`。
 
 - **客户端不再内置任何服务器地址**（三端）。此前 `DEFAULT_SUP` / `SUPERNODE` /
   `VeyraCore.SUPERNODE` 都硬编码了运营方地址，用户无法决定数据发往何处。
@@ -156,7 +183,11 @@
   与状态文件，仍可篡改并重算 MAC。同一权限域内无法用密码学自证。
 - **TOFU 首次连接可被中间人欺骗**：需要带外核对指纹才能排除。
 - **未上架应用商店**：Android 未发布到 Google Play，Docker 镜像未推送到 Docker Hub/GHCR。
-- **UI 未做全面重做**：Windows 仍为原生 Win32 控件，Android 仍为 Material 基础布局。
+- **Android UI 未重做**：Windows 已完成 Tauri 重写，Android 仍为 Material 基础布局。
+- **Windows UI 未做交互级人工验收**：代码、构建、安装/卸载自动化测试通过，
+  但按钮级视觉与交互、四档分辨率、系统缩放比例仍需人工确认。
+- **无窗口贴边布局与圆角**：用了 `decorations: false` 但未实现 Win11 Snap Layouts。
+- **无界面缩放**：需求里列为「技术上可行时提供」，本次未做。
 - **CI 尚未在 GitHub 上实际运行过一次**：配置已写好并通过 YAML 校验。
 
 ## 0.7.8 及更早

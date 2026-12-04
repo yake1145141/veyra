@@ -49,7 +49,7 @@
         "虚拟 IP 与设备码长期绑定",
         "房主可踢人/解封",
         "同时加入多个网络",
-        "Windows 原生界面，Linux 命令行"
+        "现代化桌面界面，Linux 命令行"
       ]
     },
     {
@@ -74,7 +74,7 @@
           "name": "Veyra 支持哪些系统？",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Windows 10/11（原生界面，含托盘与开机自启）和主流 Linux 发行版（Ubuntu/Debian/CentOS/Rocky/Alma/Arch 等，一条命令安装，命令行操作）。"
+            "text": "Windows 10/11（现代化桌面界面，含托盘与开机自启）和主流 Linux 发行版（Ubuntu/Debian/CentOS/Rocky/Alma/Arch 等，一条命令安装，命令行操作）。"
           }
         },
         {
@@ -165,8 +165,8 @@
         <p>每个网络独立网段与虚拟 IP，互不冲突。适合同时连「家里」「公司」「游戏开黑」多个网络。</p>
       </article>
       <article class="card">
-        <h3>Windows 原生界面</h3>
-        <p>使用系统原生控件，无控制台窗口；支持开机自启、最小化到托盘、关闭保存状态、下次自动连接。</p>
+        <h3>现代化桌面界面</h3>
+        <p>重新设计的桌面界面：自绘标题栏、左侧导航、深浅色主题与流畅过渡。支持开机自启、最小化到托盘、关闭保存状态、下次自动连接。</p>
       </article>
       <article class="card">
         <h3>自动更新</h3>
@@ -198,7 +198,7 @@ veyra status</code></pre>
     <h2>常见问题</h2>
     <details open>
       <summary>Veyra 和其他虚拟局域网工具有什么区别？</summary>
-      <p>Veyra 的特点是<strong>完全开源且可自托管</strong>：服务端代码全部开放，你可以自己部署；客户端不内置任何服务器地址，填谁的服务器由你决定。数据面使用 ChaCha20-Poly1305 端到端加密，密钥由「网络名 + 密码」经 Argon2id + HKDF-SHA256 派生，服务器只保存 verify_key、看不到也解不开任何流量；设备身份用 Ed25519 签名，抓包无法重放。同一套协议提供 Windows 图形界面、Android 应用和 Linux 命令行。</p>
+      <p>Veyra 的特点是<strong>完全开源且可自托管</strong>：服务端代码全部开放，你可以自己部署；客户端内置了一个默认服务器，但随时可以改成任何自建地址，填谁的服务器由你决定。数据面使用 ChaCha20-Poly1305 端到端加密，密钥由「网络名 + 密码」经 Argon2id + HKDF-SHA256 派生，服务器只保存 verify_key、看不到也解不开任何流量；设备身份用 Ed25519 签名，抓包无法重放；支持会话级前向保密与服务端指纹固定。同一套协议提供 Windows 图形界面、Android 应用和 Linux 命令行。</p>
     </details>
     <details>
       <summary>需要公网 IP 或路由器设置吗？</summary>

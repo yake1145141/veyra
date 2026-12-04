@@ -8,8 +8,8 @@
   "windows": {
     "x64": {
       "url": "/download/veyra-win-x64.exe",
-      "size": 5851136,
-      "sha256": "876f587171d3ba3b7c82c75670bb77742ccaa4cc3f982f06911705741337a358",
+      "size": 5918208,
+      "sha256": "867d20bffa06d0e0e19c9874bb652c49122b09888d59f0d262eba373d96daa33",
       "note": "未做代码签名，首次运行会触发 SmartScreen 警告"
     }
   },

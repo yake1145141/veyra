@@ -41,14 +41,17 @@
     "resources": {
       "wintun/wintun.dll": "wintun.dll"
     },
+    "shortDescription": "Veyra 虚拟局域网客户端",
+    "longDescription": "Veyra 是一个可自托管的虚拟局域网工具，支持 P2P 打洞直连、中继回落与端到端加密。",
+    "publisher": "Veyra",
+    "copyright": "MIT License",
+    "category": "Utility",
     "windows": {
       "nsis": {
         "installMode": "perMachine",
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false
       }
-    },
-    "shortDescription": "Veyra 虚拟局域网客户端",
-    "longDescription": "Veyra 是一个可自托管的虚拟局域网工具，支持 P2P 打洞直连、中继回落与端到端加密。"
+    }
   }
 }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>下载 Veyra v1.0.0 —— Windows 安装包与 Linux 一键安装命令</title>
+<title>下载 Veyra v1.0.0 —— Windows / Android / Linux</title>
 <meta name="description" content="下载 Veyra v1.0.0 虚拟局域网工具：Windows 10/11 绿色版（x64），Linux 一键安装（x86_64 / ARM64）。支持自动更新、UDP 打洞直连与 TCP 回退。">
 <meta name="keywords" content="Veyra下载,虚拟局域网下载,组网软件下载,Windows组网工具,Linux组网安装,ARM组网,ARM64">
 <link rel="canonical" href="https://veyra.axzt.top/download.html">
@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="style.css">
 <meta property="og:type" content="website">
 <meta property="og:title" content="下载 Veyra v1.0.0 —— Windows / Linux">
-<meta property="og:description" content="Windows 安装包与 Linux 一键安装命令，支持 32/64 位与 ARM。">
+<meta property="og:description" content="Windows 安装包、Android APK 与 Linux 一键安装命令。">
 <meta property="og:url" content="https://veyra.axzt.top/download.html">
 <meta property="og:image" content="https://veyra.axzt.top/veyra.png">
 <script type="application/ld+json">
@@ -20,7 +20,7 @@
   "@context":"https://schema.org",
   "@type":"DownloadAction",
   "name":"下载 Veyra v1.0.0",
-  "target":"https://veyra.axzt.top/download/veyra-win-x64.exe",
+  "target":"https://veyra.axzt.top/download/Veyra_1.0.0_x64-setup.exe",
   "object":{
     "@type":"SoftwareApplication",
     "name":"Veyra",
@@ -47,14 +47,15 @@
 <main class="wrap">
   <section>
     <h1>下载 Veyra</h1>
-    <p class="lead">当前版本 <strong>v1.0.0</strong> · Windows 原生界面 · Linux 命令行 · 端到端加密 · 支持自动更新</p>
+    <p class="lead">当前版本 <strong>v1.0.0</strong> · Windows 桌面客户端 · Linux 命令行 · 端到端加密 · 支持自动更新</p>
 
     <div class="dl">
       <article class="card">
         <h3>Windows 64 位 <span class="badge">推荐</span></h3>
-        <p>Windows 10 / 11（x64）。绿色版，含原生界面与托盘；装好后开机自启、最小化到托盘、下次自动重连。</p>
-        <p><a class="btn primary" href="https://veyra.axzt.top/download/veyra-win-x64.exe" download>下载 veyra-win-x64.exe</a></p>
-        <p class="muted" style="font-size:13px;color:#64748b">需要管理员权限（创建虚拟网卡）。同目录必须包含 <code>wintun.dll</code>。安装包未做代码签名，首次运行可能出现 SmartScreen 提示。</p>
+        <p>Windows 10 / 11（x64）。安装包 2.0 MB，<strong>已内置 Wintun 驱动</strong>，装完即可用；支持开机自启、最小化到托盘、下次自动重连。</p>
+        <p><a class="btn primary" href="https://veyra.axzt.top/download/Veyra_1.0.0_x64-setup.exe" download>下载 Veyra_1.0.0_x64-setup.exe</a></p>
+        <p style="margin-top:10px"><a class="btn" href="https://veyra.axzt.top/download/veyra-win-x64.exe" download>绿色版 veyra-win-x64.exe</a></p>
+        <p class="muted" style="font-size:13px;color:#64748b">创建虚拟网卡需要管理员权限。安装包未做代码签名，首次运行可能出现 SmartScreen 提示。绿色版需与 <code>wintun.dll</code>、<code>WebView2Loader.dll</code> 放在同一目录（见 <code>SHA256SUMS</code> 同页的说明）。</p>
       </article>
 
       <article class="card">
@@ -79,13 +80,13 @@
     <table>
       <thead><tr><th>平台</th><th>架构</th><th>权限</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td>Windows</td><td>x86_64</td><td>管理员</td><td><code>veyra-win-x64.exe</code>，原生界面 + 托盘</td></tr>
+        <tr><td>Windows</td><td>x86_64</td><td>管理员</td><td><code>Veyra_1.0.0_x64-setup.exe</code>（NSIS 安装包，含驱动）或绿色版 <code>veyra-win-x64.exe</code></td></tr>
         <tr><td>Android</td><td>arm64 / armv7 / x86_64</td><td>VPN 授权</td><td><code>veyra-android-1.0.0.apk</code>，Android 7.0+</td></tr>
-        <tr><td>Linux</td><td>x86_64</td><td>root</td><td><code>veyra-linux-amd64</code>（需自行构建，见文档）</td></tr>
-        <tr><td>Linux</td><td>ARM64 / aarch64</td><td>root</td><td><code>veyra-linux-arm64</code>（需自行构建，见文档）</td></tr>
+        <tr><td>Linux</td><td>x86_64</td><td>root</td><td><code>veyra-linux-amd64</code>（musl 静态）</td></tr>
+        <tr><td>Linux</td><td>ARM64 / aarch64</td><td>root</td><td><code>veyra-linux-arm64</code>（musl 静态）</td></tr>
       </tbody>
     </table>
-    <p class="note">Linux 端为单一可执行文件，Ubuntu / Debian / CentOS / Rocky / Alma / Fedora / Arch / Alpine 均可运行（glibc 2.31+）。<strong>服务端与 Linux 客户端是同一个二进制</strong>，通过子命令区分（<code>veyra supernode</code> / <code>veyra join</code>）。</p>
+    <p class="note">Linux 端为<strong>静态编译</strong>的单一可执行文件，不依赖发行版的 glibc 版本，Ubuntu / Debian / CentOS / Rocky / Alma / Fedora / Arch / Alpine 均可直接运行。<strong>服务端与 Linux 客户端是同一个二进制</strong>，通过子命令区分（<code>veyra supernode</code> / <code>veyra join</code>）。</p>
 
     <h2 style="margin-top:44px">安装后怎么用</h2>
     <ol class="steps">
@@ -136,7 +137,7 @@
       <thead><tr><th style="width:36%">报告条目</th><th>真实原因</th></tr></thead>
       <tbody>
         <tr><td>试图解除沙箱监控组件的函数钩子（高危）</td>
-            <td>并非本程序行为。安装包由 <strong>Inno Setup</strong> 打包，安装器引擎初始化与自校验时会被沙箱判为「反检测」。</td></tr>
+            <td>并非本程序行为。安装包由 <strong>NSIS</strong> 打包，安装器引擎初始化与自校验时会被沙箱判为「反检测」。</td></tr>
         <tr><td>获取按键信息</td>
             <td>不是键盘记录。界面里的网络名/密码输入框是系统标准 <code>Edit</code> 控件，其消息循环会读取键盘状态，沙箱据此误判。</td></tr>
         <tr><td>疑似创建 Shellcode / 可能被加壳 / PE 节数量异常</td>

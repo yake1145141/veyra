@@ -38,12 +38,25 @@ ls /dev/net/tun || sudo modprobe tun
 
 ### Windows
 
-* Visual Studio Build Tools（含 C++ 工具链）或 MinGW-w64
-* 默认使用 `x86_64-pc-windows-msvc` 目标
+Windows 客户端是 **Tauri 2 + Vue 3** 应用，需要三套工具链：
+
+1. **Rust** + MSVC 或 MinGW 目标
+2. **Node.js 18+**（构建前端）
+3. **WebView2 运行时**（只影响运行，不影响构建；Win11 自带）
 
 ```powershell
-rustup target add x86_64-pc-windows-msvc
+# Rust 目标（二选一）
+rustup target add x86_64-pc-windows-msvc   # 推荐，需要 VS Build Tools 的 C++ 组件
+rustup target add x86_64-pc-windows-gnu    # 只需 MinGW-w64
+
+# 前端依赖
+cd windows-client
+npm install
 ```
+
+> 用 `windows-gnu` 也可以跑通 Tauri 全流程，但 MSVC 是官方支持路径，遇到
+> 链接问题优先换 MSVC。用 GNU 时如果 Node 的 esbuild 安装脚本被拦截，
+> 确认 `node_modules/@esbuild/win32-x64` 存在即可（二进制来自平台包）。
 
 ### Android
 
@@ -100,22 +113,55 @@ cargo build --release --target i686-unknown-linux-gnu -p veyra
 
 ## 3. 构建 Windows 客户端
 
-```bash
-cargo build --release -p veyra-win
+Windows 客户端已经改为 **Tauri 2 + Vue 3**，不再用 `cargo build -p veyra-win`
+（旧 Win32 客户端已废弃，完整版本保留在 git 历史 commit `79998a4`）。
+
+### 3.1 开发模式（热重载）
+
+```powershell
+cd windows-client
+npm install
+npx tauri dev
 ```
 
-产物：`target/release/veyra-win.exe`
+### 3.2 构建发布版 + 安装包
+
+```powershell
+cd windows-client
+npx tauri build --target x86_64-pc-windows-gnu --bundles nsis
+```
+
+产物：
+
+| 文件 | 说明 |
+|---|---|
+| `src-tauri/target/<target>/release/veyra-desktop.exe` | 主程序 |
+| `.../release/wintun.dll` | Wintun 驱动（必需） |
+| `.../release/WebView2Loader.dll` | WebView2 加载器（必需） |
+| `.../release/bundle/nsis/Veyra_1.0.0_x64-setup.exe` | NSIS 安装包 |
+
+首次打包时 Tauri 会自动下载 NSIS（约 2 MB）并缓存到 `%LOCALAPPDATA%\tauri`，
+之后可离线打包。
+
+### 3.3 只想要前端产物
+
+```powershell
+cd windows-client
+npm run build      # 先做 vue-tsc 类型检查，再 vite build
+```
+
+产物在 `windows-client/dist/`，它就是 `tauri.conf.json` 里 `frontendDist` 指向的目录。
 
 ### 关于 Wintun 驱动
 
 Windows 客户端依赖 [Wintun](https://www.wintun.net/) 创建虚拟网卡。
 `wintun.dll` 必须与 exe 同目录。
 
-仓库里的 `target/release/wintun/` 若存在则已包含驱动；否则需自行下载：
+仓库里已内置三套架构的驱动：`windows-client/src-tauri/wintun/`
+（x64 / x86 / arm64）。`tauri.conf.json` 的 `bundle.resources` 会把
+x64 那份打进安装包，因此**装完即可用**，不需要用户另外下载。
 
-1. 访问 <https://www.wintun.net/> 下载对应架构的压缩包
-2. 解压得到 `wintun.dll`
-3. 放到 `veyra-win.exe` 同目录（或 `wintun/` 子目录）
+改用其他架构或升级驱动时，替换对应 DLL 后重新打包即可。
 
 Wintun 由 WireGuard 项目提供，GPL-2.0 或 MIT 双许可，详见
 `THIRD_PARTY_LICENSES.md`。

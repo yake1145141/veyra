@@ -97,12 +97,18 @@ relay_burst_s = 0.1
 
 | 平台 | 文件 | 状态 |
 |------|------|------|
-| Windows x64 | `veyra-win-x64.exe` | ✅ 已构建 |
-| Windows x86 | `veyra-win-x86.exe` | ⚠️ 本机缺 i686 mingw 库，由 CI 产出 |
+| Windows x64 安装包 | `Veyra_1.0.0_x64-setup.exe` | ✅ 已构建（NSIS，2.03 MB，**含 wintun.dll**） |
+| Windows x64 绿色版 | `veyra-win-x64.exe` | ✅ 已构建（需同目录放 `wintun.dll` + `WebView2Loader.dll`） |
+| Windows x86 | `veyra-win-x86.exe` | ⚠️ 本机缺 i686 工具链，由 CI 产出 |
 | Android | `veyra-android-1.0.0.apk` | ✅ 已构建（**发布签名**） |
-| Linux amd64 | `veyra-linux-amd64` | ✅ 已构建（**musl 静态**，2,112,240 字节） |
-| Linux arm64 | `veyra-linux-arm64` | ✅ 已构建（**musl 静态**，1,738,152 字节） |
+| Linux amd64 | `veyra-linux-amd64` | ✅ 已构建（**musl 静态**，2,113,200 字节） |
+| Linux arm64 | `veyra-linux-arm64` | ✅ 已构建（**musl 静态**，1,738,968 字节） |
 | 服务端 | 与 Linux 客户端同一二进制 | ✅ 使用 `veyra supernode` 启动 |
+
+**Windows 客户端已完全重写**为 Tauri 2 + Vue 3，界面与旧版完全不同。
+旧版 `veyra-win.exe` 被 `veyra-desktop.exe` 取代，安装包从 Inno Setup 换成 NSIS。
+**建议先卸载旧版再安装新版**（两者默认装到同一目录，文件不会互相覆盖但会共存）。
+旧配置文件 `%APPDATA%\Veyra\config.json` 可直接复用。
 
 校验：`sha256sum -c SHA256SUMS --ignore-missing`
 
