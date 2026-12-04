@@ -7,8 +7,24 @@ use std::path::PathBuf;
 
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-const SITE: &str = "https://veyra.axzt.top";
-const MIRROR: &str = "http://150.242.246.20";
+/// 更新源。
+///
+/// 1.0.0 起不再内置任何运营方的更新站点：默认关闭自动更新检查。
+/// 部署方可通过环境变量 `VEYRA_UPDATE_BASE` 指定自己的更新源；
+/// 未设置时 `check()` 直接返回 None，不发任何网络请求。
+fn update_bases() -> Vec<String> {
+    match std::env::var("VEYRA_UPDATE_BASE") {
+        Ok(v) => {
+            let v = v.trim().trim_end_matches('/').to_string();
+            if v.is_empty() {
+                Vec::new()
+            } else {
+                vec![v]
+            }
+        }
+        Err(_) => Vec::new(),
+    }
+}
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 fn w(s: &str) -> Vec<u16> {
@@ -85,10 +101,10 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
-/// 拉取清单
+/// 拉取清单。未配置更新源时返回 None（不发任何请求）。
 fn manifest() -> Option<serde_json::Value> {
     let out = update_dir().join("version.json");
-    for base in [SITE, MIRROR] {
+    for base in update_bases() {
         if download(&format!("{base}/version.json"), &out) {
             if let Ok(t) = std::fs::read_to_string(&out) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
@@ -162,7 +178,15 @@ pub fn check_and_update(manual: bool) {
         Some(u) => u.to_string(),
         None => return,
     };
-    let base = m.get("base").and_then(|b| b.as_str()).unwrap_or(SITE);
+    let base = match m
+        .get("base")
+        .and_then(|b| b.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| update_bases().into_iter().next())
+    {
+        Some(b) => b,
+        None => return,
+    };
     let url = if rel.starts_with("http") {
         rel
     } else {

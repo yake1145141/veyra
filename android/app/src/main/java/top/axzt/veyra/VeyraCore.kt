@@ -8,8 +8,19 @@ import org.json.JSONObject
  * 协议、加密、打洞全部在 Rust 侧完成，这里只负责传参与解析状态。
  */
 object VeyraCore {
-    /** 内置会合/中继服务器（与桌面端一致） */
-    const val SUPERNODE = "150.242.246.20:7777"
+    /**
+     * 默认会合/中继服务器。
+     *
+     * 留空表示「没有内置服务器」——首次启动时界面会要求用户填写自己的服务器地址。
+     * 这是 1.0.0 的有意设计：不把任何运营方的服务器地址硬编码进客户端，
+     * 用户必须自己指定（可自托管）。
+     *
+     * 如果你想给自己的用户一个默认值，改这一行即可，无需改其他代码。
+     */
+    const val SUPERNODE = ""
+
+    /** 示例占位，仅用于输入框提示文案，不会被当作真实地址使用。 */
+    const val SUPERNODE_EXAMPLE = "vpn.example.com:7777"
 
     init {
         System.loadLibrary("veyra_core")

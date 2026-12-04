@@ -144,11 +144,11 @@
         <tr><td>枚举进程或线程</td>
             <td>v1.0.0 及更早版本为防止两个实例抢占虚拟网卡会枚举同名进程；<strong>v1.0.0 已改为窗口探测，不再枚举进程</strong>。</td></tr>
         <tr><td>在临时目录中创建文件</td>
-            <td>自动更新会下载版本清单与安装包；<strong>v1.0.0 起改到 <code>%LOCALAPPDATA%\Veyra\update</code></strong>，不再写临时目录。</td></tr>
+            <td>自动更新（启用时）会下载版本清单与安装包，写到自己配置的更新源目录，不写系统临时目录。</td></tr>
         <tr><td>解析到可疑的顶级域名（TLD）</td>
-            <td>官网域名为 <code>veyra.axzt.top</code>，<code>.top</code> 后缀被滥用较多，属<strong>域名信誉</strong>问题，与程序行为无关。</td></tr>
+            <td>若你从本域名下载，属<strong>域名信誉</strong>问题，与程序行为无关。客户端本身不内置任何域名。</td></tr>
         <tr><td>连接到无应答的 IP / 发起 HTTPS 请求</td>
-            <td>沙箱内网络受限，客户端连不上会合服务器 <code>150.242.246.20:7777</code> 与官网（检查更新），属正常联网行为。</td></tr>
+            <td>客户端只连接<strong>你自己填写的</strong>服务器地址。v1.0.0 起不内置官方服务器，也不默认发起更新检查。</td></tr>
         <tr><td>查询计算机名 / 获取系统信息 / 调用 COM</td>
             <td>默认设备名取本机计算机名；创建桌面快捷方式走 Shell 的 COM 接口。</td></tr>
       </tbody>
@@ -162,7 +162,7 @@
 <footer>
   <div class="wrap">
     <p><a href="index.html">返回首页</a> · <a href="docs.html">使用文档</a></p>
-    <p class="muted">Veyra · 一键组网工具 · 闭源免费软件</p>
+    <p class="muted">Veyra · 自建虚拟局域网 · MIT 开源</p>
   </div>
 </footer>
 </body>

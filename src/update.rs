@@ -3,9 +3,28 @@ use anyhow::{anyhow, bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// 官网（主）与备用源
-const SITE: &str = "https://veyra.axzt.top";
-const MIRROR: &str = "http://150.242.246.20";
+/// 更新源。
+///
+/// 1.0.0 起**不再内置任何运营方的更新站点**：默认关闭自动更新检查，
+/// 因为「客户端悄悄去某个固定域名拉二进制并执行」是一个严重的信任问题——
+/// 尤其当用户可以自建服务端时，那个域名与用户无关。
+///
+/// 需要自动更新的部署方可以通过环境变量 `VEYRA_UPDATE_BASE` 指定自己的
+/// 更新源（形如 `https://你的域名/download`）。未设置时 `check_daily()`
+/// 直接返回 None，不做任何网络请求。
+fn update_bases() -> Vec<String> {
+    match std::env::var("VEYRA_UPDATE_BASE") {
+        Ok(v) => {
+            let v = v.trim().trim_end_matches('/').to_string();
+            if v.is_empty() {
+                Vec::new()
+            } else {
+                vec![v]
+            }
+        }
+        Err(_) => Vec::new(),
+    }
+}
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
@@ -76,9 +95,9 @@ pub fn fetch(url: &str) -> Option<Vec<u8>> {
     None
 }
 
-/// 拉版本清单（先官网，失败再用备用源）
+/// 拉版本清单。未配置更新源时返回 None（不发任何请求）。
 pub fn manifest() -> Option<serde_json::Value> {
-    for base in [SITE, MIRROR] {
+    for base in update_bases() {
         if let Some(bytes) = fetch(&format!("{base}/version.json")) {
             if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                 return Some(v);
@@ -115,7 +134,12 @@ fn url_of(m: &serde_json::Value, entry: &serde_json::Value) -> Option<String> {
     if u.starts_with("http") {
         Some(u.to_string())
     } else {
-        let base = m.get("base").and_then(|b| b.as_str()).unwrap_or(SITE);
+        // 相对路径：拼到清单自带的 base 上；没有 base 就用配置的更新源
+        let base = m
+            .get("base")
+            .and_then(|b| b.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| update_bases().into_iter().next())?;
         Some(format!("{}{}", base.trim_end_matches('/'), u))
     }
 }

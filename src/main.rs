@@ -26,7 +26,17 @@ mod tap;
 mod update;
 mod wire;
 
-const DEFAULT_SUP: &str = "150.242.246.20:7777";
+/// 内置默认服务器地址。
+///
+/// 1.0.0 起**故意留空**：客户端不硬编码任何运营方的服务器，用户必须显式指定
+/// （`--supernode` / `--server` / `VEYRA_SERVER`）。空字符串会在需要时产生一条
+/// 明确的错误提示，而不是悄悄连到别人的服务器。
+///
+/// 如果你要为自己的用户提供一个默认值，改这一行即可，无需改其他代码。
+const DEFAULT_SUP: &str = "";
+
+/// 示例地址，仅用于错误提示与文档，不会被当作真实地址使用。
+const SUP_EXAMPLE: &str = "vpn.example.com:7777";
 
 #[derive(Parser, Debug)]
 #[command(name = "veyra", version, about = "Veyra —— 自建虚拟局域网（服务端可自托管）", arg_required_else_help = true)]
@@ -386,6 +396,18 @@ fn main() -> Result<()> {
             let supernode = supernode
                 .or(global_server)
                 .unwrap_or_else(|| DEFAULT_SUP.to_string());
+            if supernode.trim().is_empty() {
+                anyhow::bail!(
+                    "没有指定服务器地址。\n\
+                     请用以下任一方式指定：\n\
+                       veyra join {} --password <密码> --supernode {}\n\
+                     或设置环境变量 VEYRA_SERVER={}\n\
+                     （1.0.0 起客户端不内置任何服务器，避免把用户数据发到未知的服务端）",
+                    network,
+                    SUP_EXAMPLE,
+                    SUP_EXAMPLE
+                );
+            }
             let mut dev = client::load_device();
             if let Some(n) = name.clone() {
                 dev.name = n;

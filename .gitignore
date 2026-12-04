@@ -1,6 +1,9 @@
 # ---------------------------------------------------------------- 构建产物
 /target/
 **/target/
+# cargo 的 CARGO_TARGET_DIR 可能是任意名字（如 target-verify），一并忽略
+/target-*/
+/target_*/
 /android/build/
 /android/app/build/
 /android/.gradle/
@@ -14,6 +17,10 @@
 *.pdb
 *.so.tmp
 *.dSYM/
+*.rlib
+*.rmeta
+.deps/
+.fingerprint/
 
 # ---------------------------------------------------------------- 密钥与凭据
 # 绝不提交任何私钥或凭据

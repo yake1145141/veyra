@@ -14,7 +14,7 @@ DATA=/var/lib/veyra
 SVC=/etc/systemd/system/veyra-server.service
 BACKUP_DIR=/var/lib/veyra/.backup
 LOCAL_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BASE="${VEYRA_BASE:-https://veyra.axzt.top/download}"
+BASE="${VEYRA_BASE:-}"
 MODE="${1:-install}"
 ARG="${2:-}"
 
@@ -100,6 +100,13 @@ elif [ -x "$LOCAL_SRC/target/release/veyra" ]; then
 else
   name=$(arch_bin)
   [ -n "$name" ] || { echo "不支持的架构：$(uname -m)"; exit 1; }
+  [ -n "$BASE" ] || {
+    echo "错误：没有本地二进制，且未设置下载地址。" >&2
+    echo "请二选一：" >&2
+    echo "  1) 先在本仓库构建：cargo build --release -p veyra" >&2
+    echo "  2) 指定下载地址：sudo VEYRA_BASE=https://你的域名/download bash $0" >&2
+    exit 1
+  }
   tmp=$(mktemp)
   echo "下载 $BASE/$name ..."
   fetch_bin "$BASE/$name" "$tmp"

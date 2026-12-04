@@ -8,8 +8,8 @@
   "windows": {
     "x64": {
       "url": "/download/veyra-win-x64.exe",
-      "size": 1042432,
-      "sha256": "804f7c93fcc2813e14c3d6ba272e37bdd8e35845e7ad2e887b94114cf3a64ce2",
+      "size": 1044480,
+      "sha256": "4d040598e5f1770d9fd54aa06c0d564bd56268d27b1515f3f4ad8dcf36e1a856",
       "note": "未做代码签名，首次运行会触发 SmartScreen 警告"
     }
   },
@@ -17,7 +17,7 @@
     "version": "1.0.0",
     "url": "/download/veyra-android-1.0.0.apk",
     "size": 6817382,
-    "sha256": "f4220141de7e78401418b6e7bd526055d8200046a4b783853b698265c8c2c612",
+    "sha256": "51f798af3a2fd6e0daea775eee0edcaa8344957c3c1ca4fd91cf029eccd1a4c1",
     "min_sdk": 24,
     "abis": [
       "arm64-v8a",

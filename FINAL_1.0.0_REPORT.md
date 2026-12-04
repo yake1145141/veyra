@@ -58,7 +58,7 @@ cargo test -p veyra-core
 | 目标 | 结果 |
 |------|------|
 | `cargo check --target x86_64-unknown-linux-gnu` | **0 error**（服务端 + Linux 客户端类型检查通过） |
-| `cargo build --release -p veyra-win` | **OK** → `veyra-win.exe` 1,042,432 字节（`strip` + `panic=abort` 后） |
+| `cargo build --release -p veyra-win` | **OK** → `veyra-win.exe` 1,044,480 字节（`strip` + `panic=abort` 后） |
 | Android 三种 ABI 交叉编译 | **OK** → `libveyra_core.so`（arm64 690,408 / armv7 483,660 / x86_64 796,248 字节） |
 | `./gradlew :app:assembleRelease` | **BUILD SUCCESSFUL** → APK 6,817,382 字节 |
 
@@ -157,7 +157,21 @@ metrics_bind = "127.0.0.1:9177"   admin_socket = "/run/veyra-admin.sock"
 | Windows | 图形界面「服务器设置」→ `config.json` | 否 |
 | Android | 菜单「服务器设置」 | 否 |
 
-优先级：命令行 > 环境变量 > 内置默认。IPv6 地址要求方括号（有校验与测试）。
+优先级：命令行 > 环境变量 > 内置默认。
+
+**内置默认值为空。** 三端的 `DEFAULT_SUP` / `SUPERNODE` / `VeyraCore.SUPERNODE`
+都是空字符串，因此首次使用时必须显式指定服务器：
+
+* Linux：未指定时 `veyra join` 报错退出，并打印两种指定方式
+* Windows：点「连接」时弹窗提示先设置服务器，并跳到设置对话框
+* Android：点「连接」时提示先设置服务器，并打开设置对话框
+
+这是有意为之——客户端把数据发给哪台服务器应当由用户决定，不能由发行方硬编码。
+需要给自己的用户一个默认值的部署方，改那一个常量即可。
+
+IPv6 地址要求方括号（有校验与测试）。
+
+自动更新同理：不内置任何站点，只有设置了 `VEYRA_UPDATE_BASE` 才会检查更新。
 
 ## 六、保留的功能（未因改造而删除）
 
@@ -231,6 +245,14 @@ build-windows / build-android / release）、
 | 13 | `wire::seal` 不检查长度 | 超过 `max_packet_bytes` 的明文照样加密发出，被服务端静默丢弃，表现为「大包丢失小包正常」的难查故障。现在发送端直接报错并提示调 MTU |
 | 14 | 死配置字段 `net_key` / `cluster` | `Cfg` 里有、配置里没有、代码从不读取，误导用户以为支持控制面密钥与集群。已删除并注明 |
 | 15 | 死代码：`PollFd`/`WSAPoll`/`wait_two`/`run_hidden`/`Config::proof`/`generate`/`configure` 等 | 重构后残留，共清理 20 余处；`cargo check` 与 `cargo build` 现为 0 警告 |
+| 16 | **客户端硬编码运营方服务器地址** | 三端都写着 `150.242.246.20:7777`（Linux `DEFAULT_SUP`、Windows `SUPERNODE`、Android `VeyraCore.SUPERNODE`）。这直接违反「不允许硬编码服务器地址」。现已全部改为**空字符串**，并在三个平台各加了一道明确的前置检查：未配置服务器时给出提示并引导用户填写，而不是静默连到别人的服务器 |
+| 17 | **自动更新硬编码运营方站点** | `update.rs` 里 `SITE` / `MIRROR` 指向官方域名与生产 IP，客户端会主动去那里拉二进制并执行。这既是隐私问题也是供应链风险。现改为读 `VEYRA_UPDATE_BASE` 环境变量，**未设置时完全不发起更新请求** |
+| 18 | 开发探针 `probe.rs` 泄漏真实网络名 | `android/core/src/bin/probe.rs` 的默认参数是真实用户网络名与密码，且指向生产服务器。已删除 |
+| 19 | `deploy/` 混入个人 SSH 运维脚本 | `veyra-admin-ip`、`veyra-ssh-guard`、`admin-ip-beacon.*` 是与组网功能无关的个人 SSH 防火墙白名单工具，且硬编码生产 SSH 端口 65534。已删除 |
+| 20 | `deploy/uninstall.sh` 引用不存在的服务 | 只处理 `veyra-node`（CLI 里没有这个服务名），服务端与客户端都没被停掉；且会静默删除设备身份。已重写：覆盖全部服务名、默认保留数据、`VEYRA_PURGE=1` 才彻底删除 |
+| 21 | `deploy/install-server.sh` 硬编码下载源 | 默认指向生产域名。改为 `VEYRA_BASE` 环境变量，未设置且无本地二进制时给出可操作的错误提示 |
+| 22 | 站点文案与产品事实矛盾 | `index.html` 的 FAQ 与 JSON-LD 写着「不支持自建服务器」「闭源」「服务器地址不可修改」，与 1.0.0 完全相反；还宣称提供 32 位 Windows 与 Linux i386/armv7 产物（实际未构建）。已全部改正 |
+| 23 | `ARCHITECTURE.md` 保留逆向工程来源叙述 | 「分析 Radmin VPN 的实现后……」属于不该公开的表述，且暗示衍生自商业产品。已改写为独立设计目标的说明 |
 
 ## 九、安全清理（发布阻断项）
 
@@ -268,7 +290,7 @@ build-windows / build-android / release）、
 | 虚拟局域网 | ✅ | L2/L3 双模式，打洞/中继/TCP 三路 |
 | 数据面端到端加密 | ✅ | ChaCha20-Poly1305，服务端无 `data_key` |
 | 不破坏既有能力 | ✅ | 打洞/中继/TCP/加密全部保留 |
-| 不硬编码服务器 | ✅ | 三条配置路径 |
+| 不硬编码服务器 | ✅ | 三端内置默认值均为空；未配置时给出可操作提示，不静默连接。自动更新同理（`VEYRA_UPDATE_BASE`） |
 | 不暴露管理端口 | ✅ | 指标与管理均默认仅本机 |
 | 不造假状态 | ✅ | 本报告第十一节如实列出未完成项 |
 | 关键改动有测试 | ✅ | 71 个测试，覆盖全部新增密码学与配置校验 |

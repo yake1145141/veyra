@@ -1,4 +1,4 @@
-package top.axzt.veyra
+﻿package top.axzt.veyra
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -125,6 +125,17 @@ class MainActivity : AppCompatActivity() {
             toast("请填写网络名和密码")
             return
         }
+        // 没有内置服务器时必须先配置，否则会连到一个空地址
+        if (prefs.needsServer) {
+            toast("请先设置服务器地址")
+            serverDialog()
+            return
+        }
+        if (!prefs.validServer(prefs.server)) {
+            toast("服务器地址格式不正确，请重新设置")
+            serverDialog()
+            return
+        }
         prefs.net = net
         prefs.pass = pass
 
@@ -242,18 +253,22 @@ class MainActivity : AppCompatActivity() {
         val et = EditText(this).apply {
             setText(prefs.server)
             inputType = InputType.TYPE_CLASS_TEXT
-            hint = "host:port"
+            hint = VeyraCore.SUPERNODE_EXAMPLE
             setSelection(text.length)
         }
         container.addView(et)
         val result = android.widget.TextView(this).apply {
-            text = "默认：${VeyraCore.SUPERNODE}"
+            text = if (VeyraCore.SUPERNODE.isNotEmpty()) {
+                "内置默认：${VeyraCore.SUPERNODE}"
+            } else {
+                "未内置服务器，请填写你自己的服务器地址（例如 ${VeyraCore.SUPERNODE_EXAMPLE}）。"
+            }
             textSize = 12f
             setPadding(0, 12, 0, 0)
         }
         container.addView(result)
 
-        AlertDialog.Builder(this)
+        val builder = AlertDialog.Builder(this)
             .setTitle("服务器设置")
             .setView(container)
             .setPositiveButton("保存") { _, _ ->
@@ -269,11 +284,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNeutralButton("测试") { _, _ -> testServer(et.text.toString().trim(), result) }
-            .setNegativeButton("恢复默认") { _, _ ->
+
+        // 没有内置服务器时，「恢复默认」无意义，不显示
+        if (VeyraCore.SUPERNODE.isNotEmpty()) {
+            builder.setNegativeButton("恢复默认") { _, _ ->
                 prefs.server = VeyraCore.SUPERNODE
                 toast("已恢复默认服务器")
             }
-            .show()
+        }
+        builder.show()
     }
 
     /** 简单 TCP 连通性测试（后台线程，不阻塞界面） */

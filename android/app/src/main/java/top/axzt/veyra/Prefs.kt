@@ -22,8 +22,9 @@ class Prefs(ctx: Context) {
     /**
      * 服务器地址（host:port）。
      *
-     * 默认使用内置官方服务器，但用户可以改成自建服务器——这是 1.0.0 的
-     * 硬性要求：官方服务器只能是默认值，不能是唯一选项。
+     * 1.0.0 起**不再内置任何运营方服务器**：`VeyraCore.SUPERNODE` 为空字符串，
+     * 因此首次启动时这里返回空，界面必须提示用户填写自己的服务器。
+     * 用户可以随时改，不需要重新编译 APK。
      */
     var server: String
         get() = sp.getString("server", "").let {
@@ -33,7 +34,11 @@ class Prefs(ctx: Context) {
 
     /** 是否仍是内置默认服务器（用于「恢复默认」按钮的可用性判断） */
     val isDefaultServer: Boolean
-        get() = server == VeyraCore.SUPERNODE
+        get() = VeyraCore.SUPERNODE.isNotEmpty() && server == VeyraCore.SUPERNODE
+
+    /** 是否还没有配置服务器（需要引导用户填写） */
+    val needsServer: Boolean
+        get() = server.isEmpty()
 
     /**
      * 校验 host:port。

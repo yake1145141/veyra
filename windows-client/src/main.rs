@@ -28,7 +28,17 @@ type LongPtr = isize;
 #[cfg(target_pointer_width = "32")]
 type LongPtr = i32;
 
-const SUPERNODE: &str = "150.242.246.20:7777";
+/// 内置默认服务器地址。
+///
+/// 1.0.0 起**故意留空**：客户端不硬编码任何运营方的服务器。首次启动时
+/// 「服务器设置」输入框为空，用户必须填写自己的地址（可自托管）。
+/// 保存后写入 `%APPDATA%\Veyra\config.json`，无需重新编译。
+///
+/// 想给自己的用户一个默认值，改这一行即可。
+const SUPERNODE: &str = "";
+
+/// 示例地址，仅用于输入框提示与错误文案。
+const SUPERNODE_EXAMPLE: &str = "vpn.example.com:7777";
 
 // 控件 ID
 const ID_NAME: usize = 1001;
@@ -258,7 +268,8 @@ fn default_true() -> bool {
     true
 }
 
-/// 内置默认服务器（可在设置里改，改完写回配置文件）
+/// 默认服务器（可在设置里改，改完写回配置文件）。
+/// 1.0.0 起为空字符串，界面会要求用户先填写。
 fn default_server() -> String {
     SUPERNODE.to_string()
 }
@@ -700,17 +711,32 @@ unsafe extern "system" fn settings_wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LP
                 16, 40, 380, 26, h, ID_SET_EDIT as HMENU, hinst, std::ptr::null(),
             );
             set_font(edit, font);
+            // 打开时把当前服务器地址填进输入框
+            {
+                let ctx = GetWindowLongPtrW(h, GWLP_USERDATA) as LongPtr as *mut Ctx;
+                if !ctx.is_null() {
+                    set_text(edit, &(*ctx).saved.server);
+                }
+            }
             let hint = CreateWindowExW(
                 0, w("STATIC").as_ptr(),
-                w("例：150.242.246.20:7777 或 vpn.example.com:7777；保存后断开重连生效").as_ptr(),
+                w("例：vpn.example.com:7777 或 192.0.2.10:7777；保存后断开重连生效").as_ptr(),
                 WS_CHILD | WS_VISIBLE, 16, 70, 380, 34, h, 0 as HMENU, hinst, std::ptr::null(),
             );
             set_font(hint, font);
-            let items: [(usize, &str, i32, i32); 3] = [
-                (ID_SET_SAVE, "保存", 16, 90),
-                (ID_SET_RESET, "恢复默认", 116, 100),
-                (ID_SET_CANCEL, "取消", 226, 90),
-            ];
+            // 没有内置默认值时，「恢复默认」无意义，不创建该按钮
+            let items: Vec<(usize, &str, i32, i32)> = if SUPERNODE.is_empty() {
+                vec![
+                    (ID_SET_SAVE, "保存", 16, 90),
+                    (ID_SET_CANCEL, "取消", 126, 90),
+                ]
+            } else {
+                vec![
+                    (ID_SET_SAVE, "保存", 16, 90),
+                    (ID_SET_RESET, "恢复默认", 116, 100),
+                    (ID_SET_CANCEL, "取消", 226, 90),
+                ]
+            };
             for (id, text, x, wide) in items {
                 let b = CreateWindowExW(
                     0, w("BUTTON").as_ptr(), w(text).as_ptr(),
@@ -990,6 +1016,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         }
                         if net.trim().is_empty() || pass.is_empty() {
                             MessageBoxW(hwnd, w("请填写网络名和密码").as_ptr(), w("Veyra").as_ptr(), MB_OK | MB_ICONINFORMATION);
+                        } else if ctx.saved.server.trim().is_empty() {
+                            // 没有内置服务器，必须先配置，否则会连到空地址
+                            MessageBoxW(
+                                hwnd,
+                                w(&format!(
+                                    "还没有设置服务器地址。\n\n请点「服务器设置」填写你自己的服务器（例如 {}）。\nVeyra 1.0.0 不内置任何官方服务器，服务端完全可自托管。",
+                                    SUPERNODE_EXAMPLE
+                                ))
+                                .as_ptr(),
+                                w("请先设置服务器").as_ptr(),
+                                MB_OK | MB_ICONINFORMATION,
+                            );
+                        } else if !valid_server(&ctx.saved.server) {
+                            MessageBoxW(
+                                hwnd,
+                                w("已保存的服务器地址格式不正确，请重新设置。").as_ptr(),
+                                w("请先设置服务器").as_ptr(),
+                                MB_OK | MB_ICONWARNING,
+                            );
                         } else if ctx.engines.iter().any(|(n, _)| n == net.trim()) {
                             MessageBoxW(hwnd, w("这个网络已经在列了").as_ptr(), w("Veyra").as_ptr(), MB_OK | MB_ICONINFORMATION);
                         } else {
