@@ -1,0 +1,149 @@
+//! 可识别的错误类型。
+//!
+//! 任务要求「注册失败时返回可识别的错误类型，区分认证失败、服务器不可用、
+//! 设备被吊销和网络故障」。这里把协议层能够确定判断的情况都拆成独立变体，
+//! 让客户端可以据此决定「重试 / 停止重试 / 提示用户改密码」。
+
+use thiserror::Error;
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum VeyraError {
+    /// 网络名或密码错误（派生出的 join 密钥对不上）。
+    #[error("网络密码错误")]
+    BadPassword,
+
+    /// 设备公钥与此前登记的公钥不一致：有人在冒用该设备标识。
+    #[error("设备身份不匹配：该设备标识已绑定其它公钥")]
+    DeviceMismatch,
+
+    /// 设备已被房主吊销，必须重新授权后才能再次加入。
+    #[error("设备已被吊销，需要房主重新授权")]
+    DeviceRevoked,
+
+    /// 设备已被房主拉黑（与吊销分开，因为解封路径不同）。
+    #[error("设备已被房主移出该网络")]
+    DeviceBanned,
+
+    /// 网络不存在且未要求创建。
+    #[error("网络不存在")]
+    NetworkNotFound,
+
+    /// 设备数量 / 网络数量 / 连接数触顶。
+    #[error("已达服务端容量上限：{0}")]
+    Capacity(&'static str),
+
+    /// 请求频率过高，应退避重试。
+    #[error("请求过于频繁，请稍后重试")]
+    RateLimited,
+
+    /// 时间戳超出允许窗口：时钟漂移或重放攻击。
+    #[error("请求时间戳超出允许窗口")]
+    ClockSkew,
+
+    /// 该 nonce 已经使用过（重放）。
+    #[error("检测到重放的注册请求")]
+    Replay,
+
+    /// 签名校验失败。
+    #[error("签名校验失败")]
+    BadSignature,
+
+    /// 报文结构非法（长度、字段、编码问题）。
+    #[error("报文格式非法：{0}")]
+    Malformed(&'static str),
+
+    /// 配置或本地状态问题。
+    #[error("本地错误：{0}")]
+    Local(String),
+}
+
+/// 客户端应当如何处理这个错误。
+///
+/// 把「该不该重试」从错误本身分离出来，避免客户端各处重复写判断。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    /// 指数退避后重试（临时性故障）。
+    Retry,
+    /// 不要自动重试，需要用户或房主介入。
+    Fatal,
+    /// 需要用户修正凭据（改密码）。
+    FixCredentials,
+}
+
+impl VeyraError {
+    pub fn recovery(&self) -> Recovery {
+        match self {
+            // 网络抖动、服务端过载、限流都值得重试
+            VeyraError::RateLimited | VeyraError::Capacity(_) | VeyraError::ClockSkew => {
+                Recovery::Retry
+            }
+            // 密码错了要用户改
+            VeyraError::BadPassword => Recovery::FixCredentials,
+            // 下面这些重试多少次都没用
+            VeyraError::DeviceMismatch
+            | VeyraError::DeviceRevoked
+            | VeyraError::DeviceBanned
+            | VeyraError::NetworkNotFound
+            | VeyraError::Replay
+            | VeyraError::BadSignature
+            | VeyraError::Malformed(_)
+            | VeyraError::Local(_) => Recovery::Fatal,
+        }
+    }
+
+    /// 协议层错误码，供客户端做稳定判断（不依赖中文文案）。
+    pub fn code(&self) -> &'static str {
+        match self {
+            VeyraError::BadPassword => "bad_password",
+            VeyraError::DeviceMismatch => "device_mismatch",
+            VeyraError::DeviceRevoked => "device_revoked",
+            VeyraError::DeviceBanned => "device_banned",
+            VeyraError::NetworkNotFound => "network_not_found",
+            VeyraError::Capacity(_) => "capacity",
+            VeyraError::RateLimited => "rate_limited",
+            VeyraError::ClockSkew => "clock_skew",
+            VeyraError::Replay => "replay",
+            VeyraError::BadSignature => "bad_signature",
+            VeyraError::Malformed(_) => "malformed",
+            VeyraError::Local(_) => "local",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 错误码稳定且唯一() {
+        let all = [
+            VeyraError::BadPassword,
+            VeyraError::DeviceMismatch,
+            VeyraError::DeviceRevoked,
+            VeyraError::DeviceBanned,
+            VeyraError::NetworkNotFound,
+            VeyraError::Capacity("devices"),
+            VeyraError::RateLimited,
+            VeyraError::ClockSkew,
+            VeyraError::Replay,
+            VeyraError::BadSignature,
+            VeyraError::Malformed("x"),
+            VeyraError::Local("y".into()),
+        ];
+        let mut codes: Vec<&str> = all.iter().map(|e| e.code()).collect();
+        let n = codes.len();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.len(), n, "错误码必须两两不同，否则客户端无法区分");
+    }
+
+    #[test]
+    fn 只有临时性错误允许重试() {
+        assert_eq!(VeyraError::RateLimited.recovery(), Recovery::Retry);
+        assert_eq!(VeyraError::Capacity("devices").recovery(), Recovery::Retry);
+        assert_eq!(VeyraError::BadPassword.recovery(), Recovery::FixCredentials);
+        // 被吊销绝不能靠重试绕过
+        assert_eq!(VeyraError::DeviceRevoked.recovery(), Recovery::Fatal);
+        assert_eq!(VeyraError::Replay.recovery(), Recovery::Fatal);
+    }
+}
