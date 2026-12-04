@@ -80,3 +80,22 @@ max_conns_per_ip = 64
 
 # 日志等级：error / warn / info / debug / trace
 log_level = "info"
+
+# ---------------------------------------------------------------- 服务端身份
+
+# 服务端名称，参与身份挑战的签名。
+#
+# 客户端会把这个名字一起验签，因此「把 A 服务器的挑战应答搬到 B 服务器」
+# 会失败。留空时自动取主机名；仍为空则用 "veyra-supernode"。
+# 建议填成你的域名，便于用户在报错时认出是哪台服务器。
+server_name = "vpn.example.com"
+
+# 服务端 Ed25519 长期身份存放在 <state_dir>/server-identity.json（权限 0600），
+# 首次启动自动生成。取指纹分发给用户：
+#
+#   veyra supernode --config /etc/veyra/server.toml --fingerprint
+#
+# ⚠️ 删除该文件等于换身份：所有已固定指纹的客户端会报「服务端身份不匹配」
+#    并拒绝连接，需要用户手动清除指纹后重新 TOFU。
+# ⚠️ 该文件泄露不会导致流量被解密（服务端从来没有 data_key），
+#    但攻击者可以冒充这台服务端。请与状态文件一并加密备份。

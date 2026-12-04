@@ -8,30 +8,46 @@
   "windows": {
     "x64": {
       "url": "/download/veyra-win-x64.exe",
-      "size": 1044480,
-      "sha256": "4d040598e5f1770d9fd54aa06c0d564bd56268d27b1515f3f4ad8dcf36e1a856",
+      "size": 1074688,
+      "sha256": "c3b199dd9e0b8ca8193fb316d88313825b692b0095798e813bd67d2898bffc33",
       "note": "未做代码签名，首次运行会触发 SmartScreen 警告"
     }
   },
   "android": {
     "version": "1.0.0",
     "url": "/download/veyra-android-1.0.0.apk",
-    "size": 6817382,
-    "sha256": "51f798af3a2fd6e0daea775eee0edcaa8344957c3c1ca4fd91cf029eccd1a4c1",
+    "size": 6897114,
+    "sha256": "10846868a41c512b20a73f70da8424b45836b451322dbc77bc0a48fe5bd100e8",
     "min_sdk": 24,
     "abis": [
       "arm64-v8a",
       "armeabi-v7a",
       "x86_64"
     ],
-    "note": "当前使用 debug 签名，正式分发前必须替换为发布签名"
+    "note": "已使用发布密钥签名（v1+v2+v3）"
   },
   "linux": {
-    "_comment": "Linux 二进制需在 Linux 或带交叉工具链的环境构建。本机无 Linux 交叉链接器（缺少 cc），因此未产出，不在此列出伪造条目。构建方法见 docs/zh-CN/BUILD.md。",
-    "build_required": true
+    "amd64": {
+      "url": "/download/veyra-linux-amd64",
+      "size": 2112240,
+      "sha256": "12a8b0e8c86ceaab7afa0577ac60ed8eb3c23dc71b6c0eb838a12fb798e9400b"
+    },
+    "arm64": {
+      "url": "/download/veyra-linux-arm64",
+      "size": 1738152,
+      "sha256": "945401678052be0ca4e14bba66f5e5da4cff297d12bf40cfbfccc159463918d7"
+    },
+    "_comment": "musl 静态链接，不依赖目标机 glibc 版本"
   },
   "server": {
-    "_comment": "服务端与 Linux 客户端是同一个二进制（通过子命令区分）。同上，需在 Linux 环境构建。",
-    "build_required": true
+    "_comment": "服务端与 Linux 客户端是同一个二进制（用子命令区分），直接使用 veyra-linux-* 即可",
+    "same_as_linux": true
+  },
+  "crypto": {
+    "kdf": "Argon2id(19MiB,t=2,p=1) + HKDF-SHA256",
+    "identity": "Ed25519",
+    "server_auth": "Ed25519 指纹固定（TOFU）",
+    "forward_secrecy": "X25519 + HKDF 会话密钥",
+    "data_plane": "ChaCha20-Poly1305"
   }
 }

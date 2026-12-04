@@ -98,15 +98,17 @@ relay_burst_s = 0.1
 | 平台 | 文件 | 状态 |
 |------|------|------|
 | Windows x64 | `veyra-win-x64.exe` | ✅ 已构建 |
-| Android | `veyra-android-1.0.0.apk` | ✅ 已构建（debug 签名） |
-| Linux amd64 / arm64 | `veyra-linux-*` | ⚠️ 需在 Linux 环境构建 |
-| 服务端 | 与 Linux 客户端同一二进制 | ⚠️ 同上 |
+| Windows x86 | `veyra-win-x86.exe` | ⚠️ 本机缺 i686 mingw 库，由 CI 产出 |
+| Android | `veyra-android-1.0.0.apk` | ✅ 已构建（**发布签名**） |
+| Linux amd64 | `veyra-linux-amd64` | ✅ 已构建（**musl 静态**，2,112,240 字节） |
+| Linux arm64 | `veyra-linux-arm64` | ✅ 已构建（**musl 静态**，1,738,152 字节） |
+| 服务端 | 与 Linux 客户端同一二进制 | ✅ 使用 `veyra supernode` 启动 |
 
-校验：`SHA256SUMS`（`sha256sum -c SHA256SUMS --ignore-missing`）
+校验：`sha256sum -c SHA256SUMS --ignore-missing`
 
-**为什么没有 Linux 二进制**：构建环境是 Windows，没有 Linux 交叉链接器
-（缺少 `cc`），无法链接出 Linux 可执行文件。CI 配置已就绪，在 Linux 上
-`cargo build --release -p veyra` 即可产出。我们选择**不提供伪造的预编译包**。
+**为什么 Linux 产物是静态的**：用 musl 目标静态链接，`ldd` 显示
+「not a dynamic executable」。这样同一个二进制在 Debian / CentOS / Alpine
+上都能直接跑，不挑发行版 glibc 版本。
 
 构建方法见 `docs/zh-CN/BUILD.md`。
 
@@ -114,15 +116,18 @@ relay_burst_s = 0.1
 
 这些是**明确没有做到**的，不是「以后会做」的模糊承诺：
 
-1. **无前向保密**。`data_key` 由密码派生且长期不变。密码泄露 + 流量被录制
-   = 历史流量可解密。实现它需要引入临时密钥交换，属于协议级改动。
-2. **无服务端身份验证**。客户端无法验证「这是我要连的那台服务器」。DNS 劫持
-   可实施拒绝服务或收集设备码（但拿不到 `data_key`）。
+1. **前向保密未覆盖 Windows / Android 客户端**。核心实现（X25519 + HKDF）
+   已完成并通过 13 个测试，Linux 客户端与服务端已接入；两个图形客户端
+   仍在用长期 `data_key`。
+2. **TOFU 的首次连接仍可能被中间人欺骗**。客户端会固定服务端指纹并在后续
+   连接中比对，但首次仍需带外核对指纹才能排除风险。
 3. **控制面明文**。网络名、设备码、显示名以 JSON 明文发送。**不要在其中放敏感信息。**
-4. **多节点高可用未实现**。配置项 `cluster` 存在但未被读取。单服务端故障即全网不可用。
-5. **Android APK 使用 debug 签名**，Windows exe 未做代码签名。
-6. **Linux 私钥仅文件权限保护**，不防 root。
-7. **未上架应用商店**，Docker 镜像未推送到公共 registry。
+4. **多节点高可用未实现**。单服务端故障即全网不可用。
+5. **状态完整性不防 root**。状态文件已 HMAC 签名，但 root 能同时读身份文件，
+   仍可篡改并重算 MAC。
+6. **Windows exe 未做代码签名**（需购买证书）。
+7. **Linux 私钥仅文件权限保护**，不防 root。
+8. **未上架应用商店**，Docker 镜像未推送到公共 registry。
 
 完整清单见 `CHANGELOG.md` 的「未完成」一节与 `FINAL_1.0.0_REPORT.md`。
 

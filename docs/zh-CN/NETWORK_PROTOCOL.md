@@ -178,6 +178,86 @@ proof = HMAC-SHA256(verify_key,
 {"t": "repl",   "peers": [...]}             // 对端信息增量更新
 ```
 
+### 2.9 服务端身份挑战（防中间人）
+
+未注册状态也可发送——客户端需要先确认「对面是不是我要连的那台服务器」，
+再决定是否把网络名与设备码交出去。
+
+```json
+// 客户端 → 服务端
+{"t": "srv_chal", "nonce": "<32 字节 hex>"}
+
+// 服务端 → 客户端
+{
+  "t": "srv_chal_ok",
+  "public":    "<Ed25519 公钥 hex, 32 字节>",
+  "signature": "<hex, 64 字节>",
+  "name":      "服务端名称",
+  "fs_version": 1
+}
+```
+
+签名内容：`version(2) || len(name)(4) || name || nonce(32)`。
+
+客户端处理顺序**必须**是「先验签，再比指纹」：
+
+1. 公钥必须是合法且非弱的曲线点（拒绝小阶点/全零）。
+2. 用公钥验证签名。
+3. 比对 `SHA256(公钥)` 前 16 字节的指纹是否与本地固定的一致。
+
+顺序反了的话，攻击者可以随便编一个公钥，让错误信息误导用户以为是
+「服务器换了」。指纹不一致返回 `server_mismatch`，归类为 **Fatal**（不重试）。
+
+首次连接（TOFU）接受并保存指纹；之后每次连接都比对。
+
+### 2.10 前向保密握手（服务端只转发，看不到内容）
+
+```
+A ──fs_init{eph_a}──────────────────────────► 服务端 ──► B
+A ◄───────────fs_resp{eph_b, mac_resp}────── 服务端 ◄── B
+A ──fs_confirm{mac_confirm}─────────────────► 服务端 ──► B
+```
+
+```json
+{"t":"fs_init",    "from":"", "to":"VY-BBBB-2222", "eph":"<32 字节 hex>"}
+{"t":"fs_resp",    "from":"", "to":"VY-AAAA-1111", "eph":"<32 字节 hex>", "mac":"<32 字节 hex>"}
+{"t":"fs_confirm", "from":"", "to":"VY-BBBB-2222", "mac":"<32 字节 hex>"}
+```
+
+`from` 由服务端改写为**服务端认定的发送者设备码**（防止伪造来源），
+客户端填什么都无效。
+
+密钥派生：
+
+```
+session = HKDF-SHA256(
+    ikm  = X25519(eph_priv, peer_eph_pub),
+    salt = initiator_pub || responder_pub,
+    info = "veyra/fwd/v1/session/" || 网络名
+)
+mac_key = HKDF-SHA256(data_key, info="veyra/fwd/v1/handshake-mac")
+```
+
+MAC 计算（`ctx` = `version || len(net) || net || len(dev_a) || dev_a || len(dev_b) || dev_b`）：
+
+```
+mac_resp    = HMAC(mac_key, 0x01 || ctx || initiator_pub || responder_pub)
+mac_confirm = HMAC(mac_key, 0x02 || ctx || initiator_pub || responder_pub)
+```
+
+**方向标签 (0x01/0x02) 是必须的**：否则两个方向算出的 MAC 相同，
+反向确认就退化成了重复校验，起不到「证明对方也持有口令」的作用。
+
+双方公钥顺序固定为 `(initiator, responder)`，由方向标签区分，因此调用方
+不需要自己记得交换顺序。
+
+安全性质：
+
+* 服务端没有 `data_key`，**无法伪造或篡改**握手（MAC 校验会失败）。
+* X25519 共享秘密为全零时（低阶点攻击）直接拒绝。
+* 每次会话的 `eph` 都是新的随机密钥，因此会话密钥每次都不同。
+* 握手报文经服务端转发，因此双方在 NAT 后也能完成。
+
 ## 3. 数据面帧
 
 ### 3.1 帧格式

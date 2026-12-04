@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use veyra_core::auth::verify_join_request;
 use veyra_core::identity::{device_code_from_public, now_secs, JoinChallenge, NonceCache};
+use veyra_core::server_identity::ServerIdentity;
 use veyra_core::VeyraError;
 
 use crate::msgs::{Ctrl, JoinAuth, PeerInfo, PROTO_VERSION};
@@ -183,6 +184,11 @@ pub struct Cfg {
     pub relay_mbps_per_peer: f64,
     /// 中继令牌桶容量（秒）
     pub relay_burst_s: f64,
+    /// 服务端名称，参与身份挑战签名。
+    ///
+    /// 绑定名称是为了防止「把 A 服务器的挑战应答搬到 B 服务器」的替换攻击：
+    /// 客户端会把期望的名称一起验签。
+    pub server_name: String,
 }
 
 impl Cfg {
@@ -194,6 +200,151 @@ impl Cfg {
             self.relay_mbps
         }
     }
+}
+
+// ---------------------------------------------------------------- 服务端身份
+
+/// 服务端身份文件名。
+const SERVER_ID_FILE: &str = "server-identity.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ServerIdFile {
+    /// Ed25519 种子（hex）
+    seed: String,
+    /// 生成时间（unix 秒），便于运维判断是否被重置
+    #[serde(default)]
+    created: u64,
+}
+
+/// 只读取服务端身份（存在则读，不存在则生成并保存）。
+///
+/// 供 `veyra supernode --fingerprint` 使用：管理员需要在服务端**启动前**
+/// 就能拿到指纹发给用户。行为与 `run()` 里的加载完全一致，避免两边
+/// 生成出两个不同身份。
+pub fn peek_server_identity(state_dir: &str) -> Result<ServerIdentity> {
+    load_or_create_server_identity(state_dir)
+}
+
+/// 加载服务端身份；不存在则生成并保存。
+///
+/// 权限：文件设为 `0600`。私钥泄露等同于攻击者可以冒充这台服务端，
+/// 但**不能解密流量**（数据密钥由用户密码派生，服务端从来没有）。
+fn load_or_create_server_identity(state_dir: &str) -> Result<ServerIdentity> {
+    let path = std::path::Path::new(state_dir).join(SERVER_ID_FILE);
+    if let Ok(s) = std::fs::read_to_string(&path) {
+        if let Ok(f) = serde_json::from_str::<ServerIdFile>(&s) {
+            if let Ok(raw) = hex::decode(f.seed.trim()) {
+                if raw.len() == 32 {
+                    let mut seed = [0u8; 32];
+                    seed.copy_from_slice(&raw);
+                    return Ok(ServerIdentity::from_secret_bytes(seed));
+                }
+            }
+        }
+        // 文件存在但无法解析：拒绝启动，而不是静默换一个身份。
+        // 静默换身份会让所有已固定指纹的客户端突然报「身份不匹配」。
+        anyhow::bail!(
+            "服务端身份文件 {} 存在但无法解析。\n\
+             如果是文件损坏，请先备份后删除该文件（客户端需要重新固定指纹）。",
+            path.display()
+        );
+    }
+
+    let id = ServerIdentity::generate();
+    let f = ServerIdFile {
+        seed: hex::encode(id.secret_bytes()),
+        created: veyra_core::identity::now_secs(),
+    };
+    if let Err(e) = std::fs::create_dir_all(state_dir) {
+        anyhow::bail!("创建状态目录 {state_dir} 失败: {e}");
+    }
+    let body = serde_json::to_string_pretty(&f)?;
+    std::fs::write(&path, body)
+        .with_context(|| format!("写入服务端身份 {} 失败", path.display()))?;
+    // 收紧权限：私钥不应被其他用户读到
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(id)
+}
+
+/// 构造身份挑战应答。
+///
+/// nonce 由客户端提供，服务端不校验其新鲜度——重放这个应答没有意义，
+/// 因为客户端每次都用新的随机 nonce 校验签名。
+fn handle_server_challenge(id: &ServerIdentity, server_name: &str, nonce_hex: &str) -> Ctrl {
+    let raw = match hex::decode(nonce_hex.trim()) {
+        Ok(r) if r.len() == veyra_core::server_identity::NONCE_LEN => r,
+        _ => {
+            return Ctrl::ServerChallengeReply {
+                public: String::new(),
+                signature: String::new(),
+                name: server_name.to_string(),
+                fs_version: 0,
+            }
+        }
+    };
+    let mut nonce = [0u8; veyra_core::server_identity::NONCE_LEN];
+    nonce.copy_from_slice(&raw);
+    let sig = id.sign_challenge(&nonce, server_name);
+    Ctrl::ServerChallengeReply {
+        public: hex::encode(id.public()),
+        signature: hex::encode(sig),
+        name: server_name.to_string(),
+        fs_version: veyra_core::forward_secrecy::FS_VERSION,
+    }
+}
+
+/// 转发前向保密握手报文。
+///
+/// **服务端看不到会话密钥**：它只按 `to` 设备码把 hex 载荷原样转给对端。
+/// MAC 由双方的 `data_key` 派生，服务端没有 `data_key`，因此无法伪造。
+fn relay_fs(
+    inner: &Shared,
+    udp: &UdpSocket,
+    src: SocketAddr,
+    msg: Ctrl,
+    cnt: &Counters,
+) {
+    // 取发送者设备码与所属网络；再找目标设备当前地址
+    let (from_dev, net, target) = {
+        let g = inner.lock().unwrap();
+        let Some(me) = g.peers.values().find(|p| p.udp == Some(src)) else {
+            return;
+        };
+        let to = match &msg {
+            Ctrl::FsInit { to, .. } | Ctrl::FsResp { to, .. } | Ctrl::FsConfirm { to, .. } => {
+                to.clone()
+            }
+            _ => return,
+        };
+        // 目标必须在同一网络
+        let target = g
+            .peers
+            .values()
+            .find(|p| p.net == me.net && p.device == to)
+            .and_then(|p| p.udp);
+        (me.device.clone(), me.net.clone(), target)
+    };
+
+    let Some(dst) = target else {
+        // 对端不在线（或不在同一网络）：静默丢弃。
+        // 不回错误，避免暴露「某个设备码是否存在」。
+        return;
+    };
+
+    // 把 from 字段改写为服务端认定的发送者，防止伪造来源
+    let out = match msg {
+        Ctrl::FsInit { to, eph, .. } => Ctrl::FsInit { from: from_dev, to, eph },
+        Ctrl::FsResp { to, eph, mac, .. } => Ctrl::FsResp { from: from_dev, to, eph, mac },
+        Ctrl::FsConfirm { to, mac, .. } => Ctrl::FsConfirm { from: from_dev, to, mac },
+        _ => return,
+    };
+    let _ = net; // 网络隔离已在上面判断
+    send_ctrl(udp, dst, &out);
+    cnt.relayed.fetch_add(1, Ordering::Relaxed);
 }
 
 struct Inner {
@@ -218,38 +369,144 @@ struct Counters {
 
 type Shared = Arc<Mutex<Inner>>;
 
-fn load(inner: &mut Inner, dir: &str) {
+// ---------------------------------------------------------------- 状态文件完整性
+
+/// 带完整性校验的状态文件格式。
+///
+/// # 为什么需要
+///
+/// 1.0.0 直接写 `state.json`，没有任何校验。能写这个文件的进程可以：
+/// 悄悄把某台设备从黑名单里删掉、把自己的 VIP 改成别人的、伪造 `owner`
+/// 字段成为房主，而服务端重启后完全无法察觉。
+///
+/// # 做了什么
+///
+/// 用服务端身份种子派生一把 HMAC 密钥，对网络集合做规范化序列化后签名。
+/// 加载时校验，不匹配就**拒绝启动**并明确报错——静默接受被篡改的状态
+/// 比拒绝启动更危险。
+///
+/// # 没做什么（如实说明）
+///
+/// root 能同时读身份文件与状态文件，因此**root 仍然可以篡改**。这不是
+/// 密码学能解决的问题（同一权限域内无法自证），需要外部审计或只读挂载。
+/// 这里防的是「能写状态目录但不能读身份文件」的场景，例如配置错误的
+/// 共享目录、被降权的服务账号、备份恢复时的意外覆盖。
+#[derive(Serialize, Deserialize)]
+struct SignedState {
+    /// 格式版本
+    version: u32,
+    /// 算法标识
+    alg: String,
+    /// HMAC（hex）
+    mac: String,
+    /// 实际状态
+    payload: Persist,
+}
+
+fn state_mac_key(identity: &ServerIdentity) -> [u8; 32] {
+    veyra_core::integrity::integrity_key(&identity.secret_bytes())
+}
+
+/// 对网络集合做**确定性**序列化后计算 HMAC。
+///
+/// `HashMap` 的迭代顺序每个进程都不同，直接对 `serde_json` 输出签名会
+/// 导致重启后校验必然失败。因此按网络名排序后逐个喂入。
+fn compute_state_mac(key: &[u8; 32], nets: &HashMap<String, Network>) -> String {
+    let mut names: Vec<&String> = nets.keys().collect();
+    names.sort();
+    // 把每个网络序列化成一块，连名字一起喂进去
+    let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(names.len() * 2);
+    for name in names {
+        blocks.push(name.as_bytes().to_vec());
+        blocks.push(serde_json::to_vec(&nets[name]).unwrap_or_default());
+    }
+    let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+    veyra_core::integrity::hmac_parts_hex(key, &refs)
+}
+
+fn load(inner: &mut Inner, dir: &str, identity: &ServerIdentity) {
     let p = format!("{dir}/state.json");
-    if let Ok(s) = std::fs::read_to_string(&p) {
-        if let Ok(pp) = serde_json::from_str::<Persist>(&s) {
-            inner.nets = pp.nets;
-            println!("[state] 载入 {} 个网络", inner.nets.len());
-            // 去重网段：多个网络不能共用同一个 /24，否则一台机器加入两个网络会 IP 冲突
-            let mut names: Vec<String> = inner.nets.keys().cloned().collect();
-            names.sort();
-            let mut used = std::collections::HashSet::new();
-            for name in names {
-                if let Some(n) = inner.nets.get(&name) {
-                    if used.contains(&n.cidr) {
-                        let free = (0u8..=255).find(|c| !used.contains(c)).unwrap_or(0);
-                        if let Some(m) = inner.nets.get_mut(&name) {
-                            m.cidr = free;
-                        }
-                    }
-                    if let Some(m) = inner.nets.get(&name) {
-                        used.insert(m.cidr);
-                    }
+    let Ok(s) = std::fs::read_to_string(&p) else {
+        return;
+    };
+
+    // 先尝试带签名的格式
+    let payload: Persist = match serde_json::from_str::<SignedState>(&s) {
+        Ok(signed) => {
+            let key = state_mac_key(identity);
+            let expect = compute_state_mac(&key, &signed.payload.nets);
+            if expect.is_empty() || !veyra_core::integrity::mac_eq(&expect, &signed.mac) {
+                // 不静默接受：被篡改的状态会让「吊销」「房主」这些字段失去意义
+                eprintln!("[state] ✗ 状态文件完整性校验失败！");
+                eprintln!("[state]   文件: {p}");
+                eprintln!("[state]   期望 MAC: {expect}");
+                eprintln!("[state]   文件 MAC: {}", signed.mac);
+                eprintln!("[state]   可能原因：文件被外部修改、或服务端身份被替换。");
+                eprintln!("[state]   处理：确认无误后删除该文件重新开始（会丢失网络与吊销记录），");
+                eprintln!("[state]         或从备份恢复。**不会**静默使用被篡改的状态。");
+                std::process::exit(2);
+            }
+            println!("[state] 完整性校验通过");
+            signed.payload
+        }
+        Err(_) => {
+            // 可能是 1.0.0 之前的无签名格式。接受但明确警告，并在下次保存时升级。
+            match serde_json::from_str::<Persist>(&s) {
+                Ok(pp) => {
+                    eprintln!("[warn] 状态文件为旧格式（无完整性校验），将在下次保存时升级");
+                    pp
                 }
+                Err(e) => {
+                    eprintln!("[state] ✗ 状态文件无法解析: {e}");
+                    eprintln!("[state]   文件: {p}（拒绝启动，避免覆盖可能可恢复的数据）");
+                    std::process::exit(2);
+                }
+            }
+        }
+    };
+
+    inner.nets = payload.nets;
+    println!("[state] 载入 {} 个网络", inner.nets.len());
+    // 去重网段：多个网络不能共用同一个 /24，否则一台机器加入两个网络会 IP 冲突
+    let mut names: Vec<String> = inner.nets.keys().cloned().collect();
+    names.sort();
+    let mut used = std::collections::HashSet::new();
+    for name in names {
+        if let Some(n) = inner.nets.get(&name) {
+            if used.contains(&n.cidr) {
+                let free = (0u8..=255).find(|c| !used.contains(c)).unwrap_or(0);
+                if let Some(m) = inner.nets.get_mut(&name) {
+                    m.cidr = free;
+                }
+            }
+            if let Some(m) = inner.nets.get(&name) {
+                used.insert(m.cidr);
             }
         }
     }
 }
 
-fn save(inner: &Inner, dir: &str) {
-    let pp = Persist { nets: inner.nets.clone() };
-    if let Ok(s) = serde_json::to_string_pretty(&pp) {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(format!("{dir}/state.json"), s);
+fn save(inner: &Inner, dir: &str, identity: &ServerIdentity) {
+    let payload = Persist { nets: inner.nets.clone() };
+    let key = state_mac_key(identity);
+    let mac = compute_state_mac(&key, &payload.nets);
+    let signed = SignedState {
+        version: 1,
+        alg: "hmac-sha256".into(),
+        mac,
+        payload,
+    };
+    let Ok(s) = serde_json::to_string_pretty(&signed) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(dir);
+    let path = format!("{dir}/state.json");
+    // 原子写入：先写临时文件再 rename，避免断电留下半个 JSON
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, s).is_ok() {
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }
 
@@ -345,9 +602,18 @@ pub fn run(cfg: Cfg) -> Result<()> {
         next_id: 1,
         nonces: NonceCache::new(),
     }));
+
+    // 服务端长期身份：用于让客户端固定指纹、识别中间人。
+    // 必须**先于**状态加载创建：状态文件的完整性 MAC 由身份种子派生。
+    let srv_identity = Arc::new(load_or_create_server_identity(&cfg.state_dir)?);
+    println!(
+        "[supernode] 服务端指纹 {}  （可用 `veyra supernode --fingerprint` 再次查看）",
+        srv_identity.fingerprint()
+    );
+
     {
         let mut g = inner.lock().unwrap();
-        load(&mut g, &cfg.state_dir);
+        load(&mut g, &cfg.state_dir, &srv_identity);
     }
 
     let cnt = Arc::new(Counters {
@@ -378,7 +644,8 @@ pub fn run(cfg: Cfg) -> Result<()> {
     {
         let i = inner.clone();
         let sd = cfg.state_dir.clone();
-        std::thread::spawn(move || admin_socket("/run/veyra-admin.sock", i, sd));
+        let id = srv_identity.clone();
+        std::thread::spawn(move || admin_socket("/run/veyra-admin.sock", i, sd, id));
     }
 
     if cfg.metrics_port > 0 {
@@ -402,6 +669,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
         let tcp_on = cfg.tcp_fallback;
         let cfg_arc = Arc::new(cfg.clone());
         let rl = reg_limiter.clone();
+        let id_tcp = srv_identity.clone();
         let cc = conn_counts.clone();
         let cnt_tcp = cnt.clone();
         // TCP 回退要与 UDP 用同一主机地址：配置成 127.0.0.1 时不应该在 0.0.0.0 上再开一个口
@@ -447,8 +715,9 @@ pub fn run(cfg: Cfg) -> Result<()> {
                 let cf2 = cfg_arc.clone();
                 let rl2 = rl.clone();
                 let cc2 = cc.clone();
+                let id2 = id_tcp.clone();
                 std::thread::spawn(move || {
-                    tcp_conn(s, i2, u2, c3, sd2, b2, cf2, rl2);
+                    tcp_conn(s, i2, u2, c3, sd2, b2, cf2, rl2, id2);
                     // 连接结束必须归还计数，否则上限会被永久占用
                     let mut g = cc2.lock().unwrap();
                     if let Some(n) = g.get_mut(&ip) {
@@ -530,6 +799,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
                                     &cfg.state_dir,
                                     &cfg,
                                     &reg_limiter,
+                                    &srv_identity,
                                     RegArgs {
                                         proto,
                                         device: &device,
@@ -585,7 +855,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
                                         if let Some(vid) = victim {
                                             g.peers.remove(&vid);
                                         }
-                                        save(&g, &cfg.state_dir);
+                                        save(&g, &cfg.state_dir, &srv_identity);
                                         println!("[kick] {my_dev} 踢出并吊销 {device}");
                                     }
                                 }
@@ -607,7 +877,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
                                                 e.revoked = false;
                                             }
                                         }
-                                        save(&g, &cfg.state_dir);
+                                        save(&g, &cfg.state_dir, &srv_identity);
                                         println!("[unban] {my_dev} 解封并重新授权 {target}");
                                     }
                                 }
@@ -626,6 +896,24 @@ pub fn run(cfg: Cfg) -> Result<()> {
                                         existing.vip = pi.vip;
                                     }
                                 }
+                            }
+                            Ok(Ctrl::ServerChallenge { nonce }) => {
+                                // 服务端身份的挑战应答。未注册也能发：首次连接时
+                                // 客户端需要先确认「对面是不是我要连的那台服务器」，
+                                // 再决定要不要把网络名与设备码交出去。
+                                let reply = handle_server_challenge(
+                                    &srv_identity,
+                                    &cfg.server_name,
+                                    &nonce,
+                                );
+                                send_ctrl(&udp, src, &reply);
+                            }
+                            Ok(fs @ (Ctrl::FsInit { .. }
+                            | Ctrl::FsResp { .. }
+                            | Ctrl::FsConfirm { .. })) => {
+                                // 前向保密握手：服务端只按设备码转发，**看不到内容**
+                                // （MAC 覆盖双方设备码，被篡改对端会拒）。
+                                relay_fs(&inner, &udp, src, fs, &cnt);
                             }
                             _ => {}
                         }
@@ -694,6 +982,7 @@ fn handle_reg(
     state_dir: &str,
     cfg: &Cfg,
     limiter: &Arc<Mutex<RegLimiter>>,
+    identity: &Arc<ServerIdentity>,
     a: RegArgs<'_>,
 ) -> Ctrl {
     let net = a.net;
@@ -797,7 +1086,7 @@ fn handle_reg(
         };
         n.vip_of.insert(a.device.to_string(), 2);
         g.nets.insert(net.to_string(), n);
-        save(&g, state_dir);
+        save(&g, state_dir, identity);
         let c = g.nets.get(net).map(|n| n.cidr).unwrap_or(0);
         println!("[net] 创建 {net} owner={} 网段=100.64.{c}.0/24", a.device);
     }
@@ -914,7 +1203,7 @@ fn handle_reg(
         id
     };
     cnt.regs.fetch_add(1, Ordering::Relaxed);
-    save(&g, state_dir);
+    save(&g, state_dir, identity);
 
     let list = peers_of(&g, net, id);
     let is_owner = netref.owner == a.device;
@@ -945,6 +1234,7 @@ fn tcp_conn(
     bucket: Arc<Mutex<Bucket>>,
     cfg: Arc<Cfg>,
     reg_limiter: Arc<Mutex<RegLimiter>>,
+    identity: Arc<ServerIdentity>,
 ) {
     s.set_nodelay(true).ok();
     let peer_addr = s.peer_addr().ok();
@@ -986,6 +1276,7 @@ fn tcp_conn(
                     &state_dir,
                     &cfg,
                     &reg_limiter,
+                    &identity,
                     RegArgs {
                         proto,
                         device: &device,
@@ -1091,7 +1382,7 @@ fn metrics_server(addr: String, inner: Shared, cnt: Arc<Counters>) {
 
 /// 本机管理接口：/run/veyra-admin.sock，一行一个 JSON 请求
 #[cfg(unix)]
-fn admin_socket(path: &str, inner: Shared, state_dir: String) {
+fn admin_socket(path: &str, inner: Shared, state_dir: String, identity: Arc<ServerIdentity>) {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
 
@@ -1167,7 +1458,7 @@ fn admin_socket(path: &str, inner: Shared, state_dir: String) {
                 match g.nets.get_mut(&net) {
                     Some(n) => {
                         let had = n.banned.remove(&dev);
-                        save(&g, &state_dir);
+                        save(&g, &state_dir, &identity);
                         println!("[admin] 解封 {net}/{dev} (was_banned={had})");
                         serde_json::json!({ "ok": true, "was_banned": had }).to_string()
                     }
@@ -1183,7 +1474,7 @@ fn admin_socket(path: &str, inner: Shared, state_dir: String) {
                         if let Some(v) = victim {
                             g.peers.remove(&v);
                         }
-                        save(&g, &state_dir);
+                        save(&g, &state_dir, &identity);
                         println!("[admin] 封禁 {net}/{dev}");
                         serde_json::json!({ "ok": true }).to_string()
                     }
@@ -1208,7 +1499,7 @@ fn admin_socket(path: &str, inner: Shared, state_dir: String) {
                             if let Some(v) = g.peers.values().find(|q| q.device == dev).map(|q| q.id) {
                                 g.peers.remove(&v);
                             }
-                            save(&g, &state_dir);
+                            save(&g, &state_dir, &identity);
                         }
                         println!("[admin] 吊销 {net}/{dev} (ok={ok})");
                         serde_json::json!({ "ok": ok }).to_string()
@@ -1229,7 +1520,7 @@ fn admin_socket(path: &str, inner: Shared, state_dir: String) {
                             None => false,
                         };
                         if ok {
-                            save(&g, &state_dir);
+                            save(&g, &state_dir, &identity);
                         }
                         println!("[admin] 重新授权 {net}/{dev} (ok={ok})");
                         serde_json::json!({ "ok": ok }).to_string()

@@ -148,6 +148,47 @@ pub enum Ctrl {
     /// 集群复制
     #[serde(rename = "repl")]
     Repl { peers: Vec<PeerInfo> },
+
+    // ---------- 服务端身份验证（指纹固定） ----------
+    /// 索取服务端身份挑战应答。未注册状态也可发，用于首次连接时确认身份。
+    #[serde(rename = "srv_chal")]
+    ServerChallenge { nonce: String },
+    #[serde(rename = "srv_chal_ok")]
+    ServerChallengeReply {
+        /// 服务端 Ed25519 公钥（hex，32 字节）
+        public: String,
+        /// 对 (version || name || nonce) 的签名（hex，64 字节）
+        signature: String,
+        /// 服务端名称，参与签名
+        name: String,
+        /// 服务端支持的前向保密版本（0 = 不支持）
+        #[serde(default)]
+        fs_version: u16,
+    },
+
+    // ---------- 前向保密握手（服务端在本网络内转发，看不到内容） ----------
+    #[serde(rename = "fs_init")]
+    FsInit {
+        from: String,
+        to: String,
+        /// 发起方临时 X25519 公钥（hex，32 字节）
+        eph: String,
+    },
+    #[serde(rename = "fs_resp")]
+    FsResp {
+        from: String,
+        to: String,
+        eph: String,
+        /// HMAC(mac_key, ctx || eph_a || eph_b)
+        mac: String,
+    },
+    #[serde(rename = "fs_confirm")]
+    FsConfirm {
+        from: String,
+        to: String,
+        /// HMAC(mac_key, ctx || eph_b || eph_a)
+        mac: String,
+    },
 }
 
 impl Ctrl {

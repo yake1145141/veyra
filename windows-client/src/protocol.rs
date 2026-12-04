@@ -189,4 +189,48 @@ pub enum Ctrl {
     Unban { device: String },
     #[serde(rename = "repl")]
     Repl { peers: Vec<PeerInfo> },
+
+    // ---------- 服务端身份验证（指纹固定） ----------
+    /// 客户端索取服务端身份挑战应答（未注册状态也可发）。
+    #[serde(rename = "srv_chal")]
+    ServerChallenge { nonce: String },
+    #[serde(rename = "srv_chal_ok")]
+    ServerChallengeReply {
+        /// 服务端 Ed25519 公钥（hex）
+        public: String,
+        /// 对 (nonce || server_name) 的签名（hex）
+        signature: String,
+        /// 服务端名称，参与签名，防止应答被搬到别的服务器
+        name: String,
+        /// 服务端支持的前向保密版本（0 = 不支持）
+        #[serde(default)]
+        fs_version: u16,
+    },
+
+    // ---------- 前向保密握手（服务端在本网络内转发） ----------
+    /// A → B：我的临时公钥
+    #[serde(rename = "fs_init")]
+    FsInit {
+        from: String,
+        to: String,
+        /// 发起方临时 X25519 公钥（hex，32 字节）
+        eph: String,
+    },
+    /// B → A：我的临时公钥 + 握手确认 MAC
+    #[serde(rename = "fs_resp")]
+    FsResp {
+        from: String,
+        to: String,
+        eph: String,
+        /// HMAC(mac_key, ctx || eph_a || eph_b)
+        mac: String,
+    },
+    /// A → B：反向确认 MAC，让 B 也确认 A 持有正确口令
+    #[serde(rename = "fs_confirm")]
+    FsConfirm {
+        from: String,
+        to: String,
+        /// HMAC(mac_key, ctx || eph_b || eph_a) —— 注意顺序与 FsResp 相反
+        mac: String,
+    },
 }

@@ -31,10 +31,15 @@
 *.jks
 *.keystore
 !deploy/certs/README.md
+# Android 发布签名配置（含密码）
+keystore.properties
+android/keystore.properties
 .env
 *.env
 !deploy/*.env.example
 server.toml
+server-identity.json
+client.toml
 client.env
 device.json
 identity.bin

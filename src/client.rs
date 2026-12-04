@@ -11,8 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use veyra_core::auth::build_join_request;
+use veyra_core::forward_secrecy::{Ephemeral, HandshakeCtx, MacDir, SessionKeys};
 use veyra_core::identity::DeviceIdentity;
 use veyra_core::kdf::{self, NetworkParams};
+use veyra_core::server_identity::{trust_on_first_use, PinnedServer};
 
 use crate::msgs::{Ctrl, JoinAuth, PeerInfo, PROTO_VERSION};
 use crate::tap;
@@ -85,6 +87,33 @@ struct Peer {
     ping_sent: Option<Instant>,
     ping_seq: u64,
     last_ping: Instant,
+
+    // ---------- 前向保密握手状态 ----------
+    /// 本端为这个对端生成的临时密钥（发起方或响应方都持有自己的）
+    eph: Option<Ephemeral>,
+    /// 本端临时公钥，用于确定 MAC 里两个公钥的先后顺序
+    my_eph_pub: Option<[u8; 32]>,
+    /// 对端临时公钥（收到后才可派生）
+    peer_eph_pub: Option<[u8; 32]>,
+    /// 派生好的会话密钥。握手完成且双方 MAC 都验过后才有值。
+    session: Option<SessionKeys>,
+    /// 本端是否为这次握手的发起方（决定 MAC 的公钥顺序）
+    fs_initiator: bool,
+    /// 上一次发起握手的时间，用于限速重试
+    fs_started: Option<Instant>,
+}
+
+impl Peer {
+    /// 数据面该用哪把密钥。
+    ///
+    /// 握手完成 → 会话密钥（前向保密）；否则回落到长期 `data_key`。
+    /// 回落路径是必要的：握手要几轮往返，期间的数据不能丢。
+    fn data_key(&self, legacy: &[u8; 32]) -> [u8; 32] {
+        match &self.session {
+            Some(s) => s.session,
+            None => *legacy,
+        }
+    }
 }
 
 fn device_path() -> String {
@@ -97,6 +126,18 @@ fn device_path() -> String {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
         format!("{home}/.config/veyra/device.json")
     }
+}
+
+/// 客户端配置文件路径（与 device.json 同目录）。
+///
+/// 用于持久化「已固定的服务端指纹」和普通节点参数。与 device.json 分开是因为
+/// 后者含设备身份，权限更严（0600），而这个文件可以被同组读取。
+fn client_cfg_path() -> String {
+    let d = device_path();
+    std::path::Path::new(&d)
+        .parent()
+        .map(|p| p.join("client.toml").to_string_lossy().into_owned())
+        .unwrap_or_else(|| "/tmp/veyra-client.toml".to_string())
 }
 
 /// 私钥文件路径：与 device.json 同目录，但单独存放。
@@ -338,6 +379,274 @@ fn fetch_net_info(
     }
 }
 
+/// 向服务端索取身份挑战应答并验证。
+///
+/// # 为什么在派生密钥**之前**做
+///
+/// 派生密钥需要网络名与密码，而这两样正是最不该交给陌生服务器的东西。
+/// 所以顺序是：先确认「对面是我要连的那台服务器」，再谈网络名。
+///
+/// # 指纹策略
+///
+/// * `pinned = None` → TOFU：接受并把公钥写回配置，下次比对。
+/// * `pinned = Some(fp)` → 必须一致，否则 `ServerMismatch`（`Fatal`，不重试）。
+///
+/// 返回 `(可选的新指纹, 服务端支持的 fs 版本)`。只有 TOFU 时第一项是 `Some`。
+fn verify_server_identity(
+    udp: &UdpSocket,
+    sup: SocketAddr,
+    pinned: Option<&str>,
+    timeout: Duration,
+) -> Result<(Option<String>, u16)> {
+    use rand::RngCore;
+    let mut nonce = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut nonce);
+
+    let m = Ctrl::ServerChallenge { nonce: hex::encode(nonce) };
+    let b = serde_json::to_vec(&m)?;
+    udp.send_to(&b, sup)?;
+
+    let deadline = Instant::now() + timeout;
+    let mut buf = [0u8; 8192];
+    let reply = loop {
+        if Instant::now() >= deadline {
+            // 服务端不支持身份挑战（0.7.x 或非 Veyra 服务端）。
+            // 这不一定是错误：如果用户没有固定指纹，我们就无从验证，
+            // 此时明确告知风险后继续，而不是直接拒绝——否则会破坏
+            // 「连到还没升级的服务端」这个合理场景。
+            if pinned.is_some() {
+                anyhow::bail!(
+                    "服务端未响应身份挑战，但本机已固定指纹 {}。\n\
+                     拒绝连接：无法验证对面是不是那台服务器。",
+                    pinned.unwrap_or("")
+                );
+            }
+            eprintln!("[warn] 服务端未响应身份挑战，无法验证服务端身份（建议升级服务端）");
+            return Ok((None, 0));
+        }
+        match udp.recv_from(&mut buf) {
+            Ok((n, from)) if from == sup => {
+                if let Ok(Ctrl::ServerChallengeReply { public, signature, name, fs_version }) =
+                    serde_json::from_slice::<Ctrl>(&buf[..n])
+                {
+                    break (public, signature, name, fs_version);
+                }
+            }
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+
+    let (public_hex, sig_hex, server_name, fs_version) = reply;
+
+    // 空应答表示服务端拒绝了挑战（nonce 非法等）
+    if public_hex.is_empty() || sig_hex.is_empty() {
+        if pinned.is_some() {
+            anyhow::bail!("服务端身份挑战应答为空，但本机已固定指纹，拒绝连接");
+        }
+        eprintln!("[warn] 服务端身份挑战应答为空，跳过身份验证");
+        return Ok((None, 0));
+    }
+
+    let pubkey = hex::decode(&public_hex).context("服务端公钥不是合法 hex")?;
+    if pubkey.len() != 32 {
+        anyhow::bail!("服务端公钥长度错误：{}", pubkey.len());
+    }
+    let mut public = [0u8; 32];
+    public.copy_from_slice(&pubkey);
+
+    let sig_raw = hex::decode(&sig_hex).context("服务端签名不是合法 hex")?;
+    if sig_raw.len() != 64 {
+        anyhow::bail!("服务端签名长度错误：{}", sig_raw.len());
+    }
+    let mut signature = [0u8; 64];
+    signature.copy_from_slice(&sig_raw);
+
+    match pinned {
+        Some(fp) => {
+            let pin = PinnedServer::from_fingerprint(fp)?;
+            // verify_challenge 内部先验签再比指纹
+            pin.verify_challenge(&public, &nonce, &server_name, &signature)
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            println!("[sup] 服务端身份已验证：{fp}");
+            Ok((None, fs_version))
+        }
+        None => {
+            // TOFU：接受并返回指纹供调用方持久化
+            let pin = trust_on_first_use(&public)?;
+            let fp = pin.fingerprint.clone();
+            println!("[sup] 首次连接，已记录服务端指纹：{fp}");
+            println!("      下次连接会比对；如指纹变化会拒绝连接。");
+            Ok((Some(fp), fs_version))
+        }
+    }
+}
+
+/// 发起前向保密握手：生成本端临时密钥并构造 `FsInit`。
+///
+/// 返回要发给服务端（由它转给对端）的报文。若该对端已有会话或正在握手中
+/// （3 秒内发过），返回 `None`，避免每轮循环都重发。
+fn fs_start(peer: &mut Peer, net: &str, _my_device: &str) -> Option<Ctrl> {
+    if peer.session.is_some() {
+        return None;
+    }
+    if let Some(t) = peer.fs_started {
+        if t.elapsed() < Duration::from_secs(3) {
+            return None;
+        }
+    }
+    let eph = Ephemeral::generate();
+    let pubkey = eph.public();
+    let ctrl = Ctrl::FsInit {
+        from: String::new(), // 服务端会改写为真实发送者
+        to: peer.device.clone(),
+        eph: hex::encode(pubkey),
+    };
+    peer.eph = Some(eph);
+    peer.my_eph_pub = Some(pubkey);
+    peer.peer_eph_pub = None;
+    peer.session = None;
+    peer.fs_initiator = true;
+    peer.fs_started = Some(Instant::now());
+    let _ = net;
+    Some(ctrl)
+}
+
+/// 处理收到的 `FsInit`：生成自己的临时密钥，派生会话，回 `FsResp`。
+fn fs_on_init(
+    peer: &mut Peer,
+    net: &str,
+    my_device: &str,
+    peer_eph_hex: &str,
+    data_key: &[u8; 32],
+) -> Option<Ctrl> {
+    let raw = hex::decode(peer_eph_hex).ok()?;
+    if raw.len() != 32 {
+        return None;
+    }
+    let mut peer_pub = [0u8; 32];
+    peer_pub.copy_from_slice(&raw);
+
+    let eph = Ephemeral::generate();
+    let my_pub = eph.public();
+    let ctx = HandshakeCtx::new(net, &peer.device, my_device); // 对端是发起方
+
+    let keys = match eph.derive_session(&peer_pub, &ctx, data_key, false) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("[fs] 与 {} 派生会话失败: {e}", peer.device);
+            return None;
+        }
+    };
+    let mac = keys.handshake_mac(&ctx, &peer_pub, &my_pub, MacDir::Resp).ok()?;
+
+    peer.eph = Some(eph);
+    peer.my_eph_pub = Some(my_pub);
+    peer.peer_eph_pub = Some(peer_pub);
+    peer.fs_initiator = false;
+    // 先不算完成：还要等对方的 FsConfirm 证明它也有正确的 data_key
+    peer.session = None;
+
+    Some(Ctrl::FsResp {
+        from: String::new(),
+        to: peer.device.clone(),
+        eph: hex::encode(my_pub),
+        mac: hex::encode(mac),
+    })
+}
+
+/// 处理收到的 `FsResp`：验 MAC，通过则建立会话并回 `FsConfirm`。
+fn fs_on_resp(
+    peer: &mut Peer,
+    net: &str,
+    my_device: &str,
+    peer_eph_hex: &str,
+    mac_hex: &str,
+    data_key: &[u8; 32],
+) -> Option<Ctrl> {
+    // 必须是我发起的握手，且本地临时密钥还在
+    let my_eph = peer.eph.as_ref()?;
+    let my_pub = peer.my_eph_pub?;
+
+    let raw = hex::decode(peer_eph_hex).ok()?;
+    if raw.len() != 32 {
+        return None;
+    }
+    let mut peer_pub = [0u8; 32];
+    peer_pub.copy_from_slice(&raw);
+
+    let mac_raw = hex::decode(mac_hex).ok()?;
+    if mac_raw.len() != 32 {
+        return None;
+    }
+    let mut got = [0u8; 32];
+    got.copy_from_slice(&mac_raw);
+
+    let ctx = HandshakeCtx::new(net, my_device, &peer.device); // 我是发起方
+    let keys = my_eph.derive_session(&peer_pub, &ctx, data_key, true).ok()?;
+
+    if !keys.verify_handshake_mac(&ctx, &my_pub, &peer_pub, MacDir::Resp, &got) {
+        eprintln!("[fs] 与 {} 握手 MAC 校验失败（口令不一致或遭中间人）", peer.device);
+        peer.eph = None;
+        peer.my_eph_pub = None;
+        peer.peer_eph_pub = None;
+        peer.session = None;
+        return None;
+    }
+
+    // 会话建立；反向确认让对端也确认我持有正确的 data_key
+    let confirm = keys.handshake_mac(&ctx, &peer_pub, &my_pub, MacDir::Confirm).ok()?;
+    peer.peer_eph_pub = Some(peer_pub);
+    peer.session = Some(keys);
+    peer.fs_started = None;
+
+    Some(Ctrl::FsConfirm {
+        from: String::new(),
+        to: peer.device.clone(),
+        mac: hex::encode(confirm),
+    })
+}
+
+/// 处理收到的 `FsConfirm`：验反向 MAC，通过后正式启用会话密钥。
+fn fs_on_confirm(
+    peer: &mut Peer,
+    net: &str,
+    my_device: &str,
+    mac_hex: &str,
+    data_key: &[u8; 32],
+) -> bool {
+    // 我是响应方：peer 是发起方
+    let (Some(my_eph), Some(my_pub), Some(peer_pub)) =
+        (peer.eph.as_ref(), peer.my_eph_pub, peer.peer_eph_pub)
+    else {
+        return false;
+    };
+
+    let mac_raw = match hex::decode(mac_hex) {
+        Ok(r) if r.len() == 32 => r,
+        _ => return false,
+    };
+    let mut got = [0u8; 32];
+    got.copy_from_slice(&mac_raw);
+
+    let ctx = HandshakeCtx::new(net, &peer.device, my_device); // 对端是发起方
+    let keys = match my_eph.derive_session(&peer_pub, &ctx, data_key, false) {
+        Ok(k) => k,
+        Err(_) => return false,
+    };
+    // 反向 MAC：覆盖 (responder_pub, initiator_pub)
+    if !keys.verify_handshake_mac(&ctx, &peer_pub, &my_pub, MacDir::Confirm, &got) {
+        eprintln!("[fs] 与 {} 的反向确认失败", peer.device);
+        peer.session = None;
+        return false;
+    }
+    peer.session = Some(keys);
+    true
+}
+
 pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool) -> Result<()> {
     let dev_file = load_device();
     let identity = load_identity();
@@ -354,6 +663,24 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
     wire::tune_socket(&udp, 8 * 1024 * 1024);
     let mut sup: SocketAddr = cfg.supernode.addr.to_socket_addrs()?.next().context("supernode 地址无效")?;
     println!("[sup] {sup}  网络={net}  设备={}", dev_file.device);
+
+    // 先验证服务端身份，再谈网络名与密码。
+    // 一次 join 若经过中继/多路径，sup 可能变；只在首次确认即可。
+    let (new_fp, fs_supported) = verify_server_identity(
+        &udp,
+        sup,
+        cfg.supernode.fingerprint.as_deref(),
+        Duration::from_secs(5),
+    )?;
+    if let Some(fp) = new_fp {
+        // TOFU 成功：把指纹写回配置文件，下次连接就会比对
+        let mut cfg2 = cfg.clone();
+        cfg2.supernode.fingerprint = Some(fp.clone());
+        match cfg2.save(&client_cfg_path()) {
+            Ok(()) => println!("[sup] 指纹已保存到配置，下次连接自动比对"),
+            Err(e) => eprintln!("[warn] 指纹保存失败（下次仍会 TOFU）: {e}"),
+        }
+    }
 
     // 取网络盐 -> Argon2id 派生 -> 得到 verify_key（交给服务端）与 data_key（只留本地）
     let (salt_hex, exists, server_proto) = fetch_net_info(&udp, sup, net, Duration::from_secs(5))?;
@@ -384,6 +711,16 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
     let keys = kdf::derive_keys(net, password, &salt, NetworkParams::DEFAULT)
         .map_err(|e| anyhow::anyhow!("密钥派生失败: {e}"))?;
     let psk = keys.data_key;
+    // 是否启用前向保密。服务端不支持时（fs_supported == 0）自动降级，
+    // 否则会一直发握手报文而对方永远不回。
+    let fs_enabled = cfg.supernode.forward_secrecy && fs_supported > 0;
+    if cfg.supernode.forward_secrecy && fs_supported == 0 {
+        eprintln!("[warn] 服务端不支持前向保密握手，本次会话使用长期密钥加密");
+    } else if fs_enabled {
+        println!("[fs] 前向保密已启用（X25519 + HKDF，会话级密钥）");
+    } else {
+        eprintln!("[warn] 配置已关闭前向保密，本次使用长期密钥加密");
+    }
     println!("[kdf] Argon2id 派生完成（协议 v{}）", PROTO_VERSION);
 
     // 共享状态（给控制接口用）
@@ -511,7 +848,7 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
             last_reg = now;
         }
 
-        // 测延迟
+        // 测延迟 + 推进前向保密握手
         for p in peers.values_mut() {
             // 探测超时未回则重置，避免再也不发
             if let Some(t0) = p.ping_sent {
@@ -519,11 +856,24 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                     p.ping_sent = None;
                 }
             }
+
+            // 前向保密握手：没有会话就（限速地）发起一次。
+            // 握手报文走服务端转发，因此即便双方都在 NAT 后也能完成。
+            if fs_enabled && my_id != 0 {
+                if let Some(msg) = fs_start(p, net, &dev_file.device) {
+                    if let Ok(b) = serde_json::to_vec(&msg) {
+                        let _ = udp.send_to(&b, sup);
+                    }
+                }
+            }
+
             if p.last_ping.elapsed() >= Duration::from_secs(2) && p.ping_sent.is_none() {
                 let seq = p.ping_seq.wrapping_add(1);
                 p.ping_seq = seq;
                 let body = seq.to_be_bytes().to_vec();
-                if let Ok(sealed) = wire::seal(wire::KIND_PING, my_id.max(1), &psk, &body) {
+                // 用该对端的会话密钥（若已建立）加密探测，否则回落长期密钥
+                let pk = p.data_key(&psk);
+                if let Ok(sealed) = wire::seal(wire::KIND_PING, my_id.max(1), &pk, &body) {
                     // 先试局域网地址（同网段可直连，不经过服务端）
                     for la in &p.locals {
                         let _ = udp.send_to(&sealed, *la);
@@ -703,6 +1053,78 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                                 }
                             }
                             sync_peers(&mut peers, &list);
+                        }
+                        // ---------- 前向保密握手报文 ----------
+                        match serde_json::from_slice::<Ctrl>(data) {
+                            Ok(Ctrl::FsInit { from, eph, .. }) => {
+                                if fs_enabled {
+                                    // 找发起方。对方可能在我收到 Peers 之前就发来了，
+                                    // 此时 peers 里还没有它——用设备码反查一次。
+                                    if let Some(p) =
+                                        peers.values_mut().find(|p| p.device == from)
+                                    {
+                                        if let Some(reply) = fs_on_init(
+                                            p,
+                                            net,
+                                            &dev_file.device,
+                                            &eph,
+                                            &psk,
+                                        ) {
+                                            if let Ok(b) = serde_json::to_vec(&reply) {
+                                                let _ = udp.send_to(&b, sup);
+                                            }
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            Ok(Ctrl::FsResp { from, eph, mac, .. }) => {
+                                if fs_enabled {
+                                    if let Some(p) =
+                                        peers.values_mut().find(|p| p.device == from)
+                                    {
+                                        if let Some(reply) = fs_on_resp(
+                                            p,
+                                            net,
+                                            &dev_file.device,
+                                            &eph,
+                                            &mac,
+                                            &psk,
+                                        ) {
+                                            if let Ok(b) = serde_json::to_vec(&reply) {
+                                                let _ = udp.send_to(&b, sup);
+                                            }
+                                            println!(
+                                                "[fs] 与 {} 的前向保密会话已建立",
+                                                p.device
+                                            );
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            Ok(Ctrl::FsConfirm { from, mac, .. }) => {
+                                if fs_enabled {
+                                    if let Some(p) =
+                                        peers.values_mut().find(|p| p.device == from)
+                                    {
+                                        if fs_on_confirm(
+                                            p,
+                                            net,
+                                            &dev_file.device,
+                                            &mac,
+                                            &psk,
+                                        ) {
+                                            println!(
+                                                "[fs] 与 {} 的前向保密会话已确认",
+                                                p.device
+                                            );
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            _ => {}
                         }
                         continue;
                     }
@@ -886,6 +1308,12 @@ fn sync_peers(peers: &mut HashMap<u32, Peer>, list: &[PeerInfo]) {
             ping_sent: None,
             ping_seq: 0,
             last_ping: Instant::now() - Duration::from_secs(30),
+            eph: None,
+            my_eph_pub: None,
+            peer_eph_pub: None,
+            session: None,
+            fs_initiator: false,
+            fs_started: None,
         });
         e.device = pi.device.clone();
         e.name = pi.name.clone();

@@ -48,6 +48,15 @@ pub enum VeyraError {
     #[error("签名校验失败")]
     BadSignature,
 
+    /// 服务端身份与本地固定的指纹不一致：可能是换了服务器，也可能是中间人。
+    #[error("服务端身份不匹配：期望 {expected}，实际 {actual}")]
+    ServerMismatch {
+        /// 本地固定的指纹
+        expected: String,
+        /// 服务端实际给出的指纹
+        actual: String,
+    },
+
     /// 报文结构非法（长度、字段、编码问题）。
     #[error("报文格式非法：{0}")]
     Malformed(&'static str),
@@ -84,6 +93,7 @@ impl VeyraError {
             | VeyraError::NetworkNotFound
             | VeyraError::Replay
             | VeyraError::BadSignature
+            | VeyraError::ServerMismatch { .. }
             | VeyraError::Malformed(_)
             | VeyraError::Local(_) => Recovery::Fatal,
         }
@@ -102,6 +112,7 @@ impl VeyraError {
             VeyraError::ClockSkew => "clock_skew",
             VeyraError::Replay => "replay",
             VeyraError::BadSignature => "bad_signature",
+            VeyraError::ServerMismatch { .. } => "server_mismatch",
             VeyraError::Malformed(_) => "malformed",
             VeyraError::Local(_) => "local",
         }
@@ -125,6 +136,10 @@ mod tests {
             VeyraError::ClockSkew,
             VeyraError::Replay,
             VeyraError::BadSignature,
+            VeyraError::ServerMismatch {
+                expected: "aabb".into(),
+                actual: "ccdd".into(),
+            },
             VeyraError::Malformed("x"),
             VeyraError::Local("y".into()),
         ];
@@ -150,5 +165,27 @@ mod tests {
         // 时钟偏差不会因为重试而消失。若归类为 Retry，客户端会每 2 秒
         // 重试一次、永远失败——正是必须避免的无限重试。
         assert_eq!(VeyraError::ClockSkew.recovery(), Recovery::FixCredentials);
+    }
+
+    #[test]
+    fn 服务端指纹不匹配绝不重试() {
+        // 指纹不匹配意味着可能被中间人劫持，重试只会继续把设备码发给对方
+        let e = VeyraError::ServerMismatch {
+            expected: "aaaa".into(),
+            actual: "bbbb".into(),
+        };
+        assert_eq!(e.recovery(), Recovery::Fatal);
+        assert_eq!(e.code(), "server_mismatch");
+    }
+
+    #[test]
+    fn 指纹不匹配的错误信息同时给出两边() {
+        let e = VeyraError::ServerMismatch {
+            expected: "aaaa:bbbb".into(),
+            actual: "cccc:dddd".into(),
+        };
+        let s = e.to_string();
+        assert!(s.contains("aaaa:bbbb"), "必须告诉用户期望值: {s}");
+        assert!(s.contains("cccc:dddd"), "必须告诉用户实际值: {s}");
     }
 }

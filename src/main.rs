@@ -91,6 +91,10 @@ enum Cmd {
         /// 前台运行（调试用；默认自动转入后台）
         #[arg(long)]
         foreground: bool,
+        /// 客户端配置文件（TOML）。可提供 supernode.addr 与已固定的服务端指纹；
+        /// 命令行显式给出的参数优先级更高。
+        #[arg(long)]
+        config: Option<String>,
         /// 内部使用：指定槽位
         #[arg(long, hide = true)]
         slot: Option<usize>,
@@ -131,6 +135,9 @@ enum Cmd {
         /// 关闭 TCP 回退监听
         #[arg(long)]
         no_tcp_fallback: bool,
+        /// 只打印服务端公钥指纹后退出（供管理员分发给用户）
+        #[arg(long)]
+        fingerprint: bool,
     },
     /// 查看状态
     Status,
@@ -336,6 +343,7 @@ fn main() -> Result<()> {
             metrics_bind,
             peer_idle_s,
             no_tcp_fallback,
+            fingerprint,
         } => {
             let path = config
                 .as_deref()
@@ -346,6 +354,16 @@ fn main() -> Result<()> {
             let bind = bind.unwrap_or(file.bind.clone());
             let relay = relay_mbps.unwrap_or(file.relay_mbps);
             let state_dir = state_dir.unwrap_or(file.state_dir.clone());
+
+            // 只打印指纹：供管理员把指纹发给用户，客户端据此固定服务端身份
+            if fingerprint {
+                let id = server::peek_server_identity(&state_dir)?;
+                println!("{}", id.fingerprint());
+                if !file.server_name.is_empty() {
+                    eprintln!("服务端名称: {}", file.server_name);
+                }
+                return Ok(());
+            }
             let metrics_addr = match metrics_bind {
                 Some(a) => a,
                 None => file.metrics_bind.clone(),
@@ -370,6 +388,7 @@ fn main() -> Result<()> {
                 max_conns_per_ip: file.max_conns_per_ip,
                 relay_mbps_per_peer: file.relay_mbps_per_peer,
                 relay_burst_s: file.relay_burst_s,
+                server_name: file.server_name.clone(),
             };
             check.validate()?;
             server::run(server::Cfg {
@@ -388,20 +407,25 @@ fn main() -> Result<()> {
                 max_conns_per_ip: check.max_conns_per_ip,
                 relay_mbps_per_peer: check.relay_mbps_per_peer,
                 relay_burst_s: check.relay_burst_s,
+                server_name: check.server_name.clone(),
             })?;
         }
 
         #[cfg(unix)]
-        Cmd::Join { network, password, name, supernode, tap, port, l2, tcp, foreground, slot } => {
-            let supernode = supernode
-                .or(global_server)
+        Cmd::Join { network, password, name, supernode, tap, port, l2, tcp, foreground, slot, config } => {
+            // 命令行/环境变量给出的地址（可能为空：此时要靠 --config 提供）
+            let cli_supernode = supernode.or(global_server);
+            let supernode = cli_supernode
+                .clone()
                 .unwrap_or_else(|| DEFAULT_SUP.to_string());
-            if supernode.trim().is_empty() {
+            // 只有既没命令行、也没配置文件时才报错
+            if supernode.trim().is_empty() && config.is_none() {
                 anyhow::bail!(
                     "没有指定服务器地址。\n\
                      请用以下任一方式指定：\n\
                        veyra join {} --password <密码> --supernode {}\n\
                      或设置环境变量 VEYRA_SERVER={}\n\
+                     或使用 --config 指定含 supernode.addr 的配置文件\n\
                      （1.0.0 起客户端不内置任何服务器，避免把用户数据发到未知的服务端）",
                     network,
                     SUP_EXAMPLE,
@@ -454,7 +478,34 @@ fn main() -> Result<()> {
                 let tap_name = if tap == "veyra0" { format!("veyra{slot}") } else { tap.clone() };
                 let port = if port == 7778 { 7778 + slot as u16 } else { port };
                 println!("[veyra] 网络 {network} → 槽位 {slot}（网卡 {tap_name}，端口 {port}）");
-                let cfg = config::Config::simple(&supernode, &tap_name, port, if l2 { "l2" } else { "l3" });
+                // 有 --config 就按它来（含已固定的服务端指纹），否则用命令行拼一份最小配置
+                let cfg = match config.as_deref() {
+                    Some(p) => {
+                        let mut c = config::Config::load(p)
+                            .with_context(|| format!("加载客户端配置 {p} 失败"))?;
+                        // 命令行显式给出的参数优先级更高（空串表示没给）
+                        if let Some(s) = &cli_supernode {
+                            if !s.trim().is_empty() {
+                                c.supernode.addr = s.clone();
+                            }
+                        }
+                        c.node.tap = tap_name.clone();
+                        c.node.port = port;
+                        if l2 {
+                            c.node.mode = "l2".into();
+                        }
+                        c.validate()?;
+                        c
+                    }
+                    None => {
+                        config::Config::simple(
+                            &supernode,
+                            &tap_name,
+                            port,
+                            if l2 { "l2" } else { "l3" },
+                        )
+                    }
+                };
                 client::run(&cfg, &network, &password, true)?;
                 return Ok(());
             }

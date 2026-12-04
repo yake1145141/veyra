@@ -83,6 +83,7 @@ metrics_bind = "127.0.0.1:9177"   # 只允许本机；留空关闭
 peer_idle_s = 15
 tcp_fallback = true
 log_level = "info"
+server_name = "vpn.example.com"   # 参与身份签名，防止应答被搬到别的服务器
 ```
 
 改完 `sudo systemctl restart veyra-server`。
@@ -97,6 +98,24 @@ Error: relay_mbps 必须在 0 ~ 100000 之间，当前值: -1
 ```bash
 veyra-server --config /etc/veyra/server.toml --relay-mbps 50
 ```
+
+### 服务端身份与指纹
+
+首次启动会在 `state_dir` 生成 `server-identity.json`（Ed25519 长期密钥，
+权限 0600）。对外公布的是它的**公钥指纹**：
+
+```bash
+sudo veyra supernode --config /etc/veyra/server.toml --fingerprint
+```
+
+把这个指纹通过**带外渠道**发给用户，让客户端固定下来，从而防止 DNS 劫持
+与中间人冒充。详见 [CLIENT_SERVER_CONFIG.md](CLIENT_SERVER_CONFIG.md)。
+
+⚠️ `server-identity.json` 泄露不会导致流量被解密（服务端从来没有
+`data_key`），但攻击者可以冒充这台服务端。请与状态文件一并备份并加密保存。
+
+⚠️ 删除该文件等于换身份：所有已固定指纹的客户端会报「服务端身份不匹配」
+并拒绝连接，需要用户手动清除指纹后重新 TOFU。
 
 ## 7. 防火墙
 

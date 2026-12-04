@@ -38,6 +38,12 @@ pub struct ServerFile {
     /// 日志等级：error / warn / info / debug
     #[serde(default = "d_level")]
     pub log_level: String,
+    /// 服务端名称，参与身份挑战签名。
+    ///
+    /// 客户端会把这个名字一起验签，因此「把 A 服务器的应答搬到 B 服务器」
+    /// 会失败。留空时使用主机名；仍为空则用 `veyra-supernode`。
+    #[serde(default = "d_server_name")]
+    pub server_name: String,
 
     // ---------- 容量与资源保护 ----------
     /// 最大并发在线设备数（所有网络合计）。0 表示不限制（不建议）
@@ -112,6 +118,28 @@ fn d_true() -> bool {
 fn d_level() -> String {
     "info".into()
 }
+fn d_server_name() -> String {
+    hostname_or_default()
+}
+
+/// 取主机名作为默认服务端名称；失败时回落到固定串。
+fn hostname_or_default() -> String {
+    for p in ["/etc/hostname", "/proc/sys/kernel/hostname"] {
+        if let Ok(s) = std::fs::read_to_string(p) {
+            let t = s.trim();
+            if !t.is_empty() && t.len() <= 64 {
+                return t.to_string();
+            }
+        }
+    }
+    if let Ok(h) = std::env::var("HOSTNAME") {
+        let t = h.trim();
+        if !t.is_empty() && t.len() <= 64 {
+            return t.to_string();
+        }
+    }
+    "veyra-supernode".to_string()
+}
 
 impl Default for ServerFile {
     fn default() -> Self {
@@ -124,6 +152,7 @@ impl Default for ServerFile {
             peer_idle_s: d_idle(),
             tcp_fallback: d_true(),
             log_level: d_level(),
+            server_name: d_server_name(),
             max_peers: d_max_peers(),
             max_devices_per_net: d_max_net_devices(),
             max_networks: d_max_nets(),
@@ -186,6 +215,16 @@ impl ServerFile {
                 LEVELS,
                 self.log_level
             );
+        }
+        // server_name 参与身份签名，必须非空且不含控制字符
+        if self.server_name.trim().is_empty() {
+            bail!("server_name 不能为空（它参与服务端身份签名）");
+        }
+        if self.server_name.len() > 64 {
+            bail!("server_name 最长 64 字节，当前长度: {}", self.server_name.len());
+        }
+        if self.server_name.chars().any(|c| c.is_control()) {
+            bail!("server_name 不能包含控制字符");
         }
         // 容量参数：0 会让服务端拒绝一切，必须显式拒绝
         if self.max_peers == 0 {

@@ -58,6 +58,40 @@ sudo veyra status
 如果三者都没有设置，`veyra join` 会**报错退出并提示如何指定**，不会静默连接
 到任何默认地址。
 
+## 固定服务端指纹（防中间人）
+
+客户端会验证服务端身份。首次连接时记录服务端 Ed25519 公钥的指纹（TOFU），
+之后每次连接都比对，**指纹变化即拒绝连接**。
+
+管理员在服务端上取指纹：
+
+```bash
+sudo veyra supernode --config /etc/veyra/server.toml --fingerprint
+# 输出形如：a1b2c3d4:e5f6a7b8:c9d0e1f2:a3b4c5d6:a7b8c9d0:e1f2a3b4:c5d6e7f8:a9b0c1d2
+```
+
+把指纹用**带外渠道**（聊天、当面、内网 wiki）告诉用户。用户填进配置：
+
+```toml
+# ~/.config/veyra/client.toml
+[supernode]
+addr = "vpn.example.com:7777"
+fingerprint = "a1b2c3d4:e5f6a7b8:c9d0e1f2:a3b4c5d6:a7b8c9d0:e1f2a3b4:c5d6e7f8:a9b0c1d2"
+forward_secrecy = true   # 默认 true
+```
+
+或：
+
+```bash
+sudo veyra join 网络名 --password 密码 --config /etc/veyra/client.toml
+```
+
+**为什么必须带外核对**：TOFU 的首次连接仍可能被中间人欺骗。只有把指纹
+从可信渠道拿到手，才能排除这个风险。
+
+指纹格式：32 个 hex 字符，可带冒号分隔（大小写不敏感）。格式不对会在
+加载配置时直接报错，不会静默忽略。
+
 ## 自动更新源
 
 自动更新同样不内置任何站点。如需启用，设置环境变量指向自己的更新源：
@@ -78,5 +112,6 @@ export VEYRA_UPDATE_BASE=https://你的域名/download
 | 「时钟偏差」 | 本机时间与服务端相差超过 120 秒 | `sudo timedatectl set-ntp true` |
 | DNS 解析失败 | 域名写错或用了他机 hosts | 直接改用 IP 试 |
 | 换了服务器还是连不上 | 旧连接未断 | 先断开/退出，再连接 |
+| **「服务端身份不匹配」** | 服务端换了密钥，**或**遭中间人 | 先核实服务端是否重装过；若确实换过，删掉配置里的 `fingerprint` 重新 TOFU；若没换过，**停止使用并排查网络** |
 | 两台设备互相看不到 | 各自连了**不同**服务器 | 改成同一个地址 |
 | 「服务端版本过旧」 | 服务端是 0.7.x | 升级服务端到 1.0.0 |
