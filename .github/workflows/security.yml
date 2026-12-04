@@ -1,0 +1,71 @@
+name: Security
+
+# 供应链与依赖安全检查。
+#
+# 这个项目处理的是端到端加密密钥，依赖漏洞的影响比普通项目严重得多：
+# 一个恶意或被攻破的 crate 可以直接拿到用户的数据密钥。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    # 每周一 03:00 UTC 自动扫一次，及时发现新披露的漏洞
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  audit:
+    name: 依赖漏洞审计
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: 安装 cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: 审计（含 android/core 独立工作区）
+        run: |
+          set -e
+          echo "=== 主工作区 ==="
+          cargo audit
+          echo "=== Android 核心 ==="
+          cd android/core && cargo audit
+
+  deny:
+    name: 许可证与依赖来源检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: 安装 cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      # deny.toml 里配置了允许的许可证白名单与禁止的来源，
+      # 防止有人不小心引入 GPL 或不信任源的依赖
+      - name: 检查
+        run: cargo deny check
+
+  secrets:
+    name: 密钥泄露扫描
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -572,13 +572,19 @@ pub fn run(cfg: Cfg) -> Result<()> {
                                     if is_owner {
                                         if let Some(n) = g.nets.get_mut(&my_net) {
                                             n.banned.insert(device.clone());
+                                            // 同时吊销已登记的身份：黑名单按设备码，
+                                            // 而吊销绑定公钥。两者一起做，避免
+                                            // 「换个设备码再来」的绕过路径。
+                                            if let Some(e) = n.devices.get_mut(&device) {
+                                                e.revoked = true;
+                                            }
                                         }
                                         let victim = g.peers.values().find(|q| q.device == device).map(|q| q.id);
                                         if let Some(vid) = victim {
                                             g.peers.remove(&vid);
                                         }
                                         save(&g, &cfg.state_dir);
-                                        println!("[kick] {my_dev} 踢出 {device}");
+                                        println!("[kick] {my_dev} 踢出并吊销 {device}");
                                     }
                                 }
                             }
@@ -593,9 +599,14 @@ pub fn run(cfg: Cfg) -> Result<()> {
                                     if is_owner {
                                         if let Some(n) = g.nets.get_mut(&my_net) {
                                             n.banned.remove(&target);
+                                            // 解封同时解除吊销，否则用户会看到
+                                            // 「已解封但仍连不上」的困惑状态
+                                            if let Some(e) = n.devices.get_mut(&target) {
+                                                e.revoked = false;
+                                            }
                                         }
                                         save(&g, &cfg.state_dir);
-                                        println!("[unban] {my_dev} 解封 {target}");
+                                        println!("[unban] {my_dev} 解封并重新授权 {target}");
                                     }
                                 }
                             }
@@ -1173,6 +1184,75 @@ fn admin_socket(path: &str, inner: Shared, state_dir: String) {
                         save(&g, &state_dir);
                         println!("[admin] 封禁 {net}/{dev}");
                         serde_json::json!({ "ok": true }).to_string()
+                    }
+                    None => serde_json::json!({ "err": "网络不存在" }).to_string(),
+                }
+            }
+            // 吊销设备身份：与「封禁」不同，吊销是绑定公钥的，
+            // 换设备码绕不过去。用于设备丢失/疑似被盗的情况。
+            "revoke" => {
+                let mut g = inner.lock().unwrap();
+                match g.nets.get_mut(&net) {
+                    Some(n) => {
+                        let ok = match n.devices.get_mut(&dev) {
+                            Some(e) => {
+                                e.revoked = true;
+                                true
+                            }
+                            None => false,
+                        };
+                        // 吊销后立即踢下线
+                        if ok {
+                            if let Some(v) = g.peers.values().find(|q| q.device == dev).map(|q| q.id) {
+                                g.peers.remove(&v);
+                            }
+                            save(&g, &state_dir);
+                        }
+                        println!("[admin] 吊销 {net}/{dev} (ok={ok})");
+                        serde_json::json!({ "ok": ok }).to_string()
+                    }
+                    None => serde_json::json!({ "err": "网络不存在" }).to_string(),
+                }
+            }
+            // 解除吊销：设备找回或误操作后恢复访问
+            "reauthorize" => {
+                let mut g = inner.lock().unwrap();
+                match g.nets.get_mut(&net) {
+                    Some(n) => {
+                        let ok = match n.devices.get_mut(&dev) {
+                            Some(e) => {
+                                e.revoked = false;
+                                true
+                            }
+                            None => false,
+                        };
+                        if ok {
+                            save(&g, &state_dir);
+                        }
+                        println!("[admin] 重新授权 {net}/{dev} (ok={ok})");
+                        serde_json::json!({ "ok": ok }).to_string()
+                    }
+                    None => serde_json::json!({ "err": "网络不存在" }).to_string(),
+                }
+            }
+            // 列出某网络已登记的设备及其吊销状态
+            "devices" => {
+                let g = inner.lock().unwrap();
+                match g.nets.get(&net) {
+                    Some(n) => {
+                        let list: Vec<serde_json::Value> = n
+                            .devices
+                            .iter()
+                            .map(|(code, e)| {
+                                serde_json::json!({
+                                    "device": code,
+                                    "pubkey": e.pubkey,
+                                    "revoked": e.revoked,
+                                    "first_seen": e.first_seen,
+                                })
+                            })
+                            .collect();
+                        serde_json::json!({ "net": net, "devices": list }).to_string()
                     }
                     None => serde_json::json!({ "err": "网络不存在" }).to_string(),
                 }

@@ -1,25 +1,54 @@
 [Unit]
-Description=Veyra 服务端（会合 + 中继）
+Description=Veyra 服务端（会合 + 中继 + 注册）
 Documentation=https://github.com/veyra/veyra
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
+# 服务端只需要 UDP 7777（>1024），不需要 root，也不需要 CAP_NET_ADMIN
 User=veyra
 Group=veyra
-ExecStart=/usr/local/bin/veyra-server --config /etc/veyra/server.toml
+ExecStart=/usr/local/bin/veyra-server supernode --config /etc/veyra/server.toml
 Restart=always
 RestartSec=3
 
-# 权限最小化
+# 收到 SIGTERM 后最多等 20 秒完成状态落盘
+TimeoutStopSec=20
+# 允许快速重启（防止反复失败时被 systemd 启动限流）
+StartLimitIntervalSec=0
+
+# ---------------------------------------------------------------- 权限最小化
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/veyra /run
-# 只允许 IPv4/IPv6 套接字
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# 只允许 IPv4/IPv6 套接字与 Unix socket（管理接口需要）
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# 状态目录与运行时目录可写，其余只读
+ReadWritePaths=/var/lib/veyra /run
+
+# 文件描述符：并发设备多时需要
+LimitNOFILE=65535
+
+# 资源上限：防止异常流量拖垮整机
+MemoryMax=1G
+CPUQuota=200%
+
+# ---------------------------------------------------------------- 日志
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=veyra-server
 
 [Install]
 WantedBy=multi-user.target

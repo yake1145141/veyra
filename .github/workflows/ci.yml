@@ -1,0 +1,253 @@
+name: CI
+
+# 在每次 push / PR 上做完整的编译与测试，保证 1.0.0 的「可自行编译」不是空话。
+#
+# 关键点：
+#   * Linux 与 Windows 客户端分开构建（Linux 端依赖 libc，Windows 端依赖 Wintun）
+#   * 共享核心 veyra-core 在三个平台上都要能编译，它是跨端一致性的基础
+#   * 测试跑在 Linux 上，因为主 crate 只在 Unix 上可链接
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # 让 panic 带上回溯，方便定位 CI 上的偶发失败
+  RUST_BACKTRACE: "1"
+
+jobs:
+  # ---------------------------------------------------------------- 格式与静态检查
+  lint:
+    name: 格式与 Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: 缓存 cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+
+      - name: Clippy（共享核心，禁止 unwrap）
+        run: cargo clippy -p veyra-core --all-targets -- -D warnings
+
+      - name: Clippy（服务端与 Linux 客户端）
+        # 主 crate 依赖 libc，只能在 Unix 目标上检查
+        run: cargo clippy --all-targets -- -D warnings
+
+  # ---------------------------------------------------------------- 测试
+  test:
+    name: 测试（Linux）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 安装 TUN 相关依赖
+        run: sudo apt-get update && sudo apt-get install -y pkg-config
+
+      - name: 运行全部测试
+        run: cargo test --workspace --all-targets
+
+      - name: 单独跑端到端协议测试（失败时更容易定位）
+        run: cargo test -p veyra-core --test protocol_e2e -- --nocapture
+
+  # ---------------------------------------------------------------- Linux 构建
+  build-linux:
+    name: 构建 Linux ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            arch: amd64
+          - target: aarch64-unknown-linux-gnu
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: 安装交叉编译工具链
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+
+      - name: 构建
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: 打包
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/veyra dist/veyra-linux-${{ matrix.arch }}
+          # 服务端与客户端是同一个二进制（通过子命令区分），符号链接方便使用
+          strip dist/veyra-linux-${{ matrix.arch }} || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyra-linux-${{ matrix.arch }}
+          path: dist/veyra-linux-${{ matrix.arch }}
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Windows 构建
+  build-windows:
+    name: 构建 Windows 客户端
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-msvc
+
+      - name: 构建
+        run: cargo build --release --target x86_64-pc-windows-msvc -p veyra-win
+
+      - name: 打包（含 Wintun 驱动）
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/veyra-win.exe dist/veyra-win-x64.exe
+          # Wintun DLL 必须与 exe 同目录，否则创建网卡会失败
+          if (Test-Path "target/release/wintun") {
+            Copy-Item -Recurse "target/release/wintun" dist/wintun
+          }
+          # 说明文件：用户需要知道驱动来源与许可
+          # 用行数组而不是 here-string，避免破坏 YAML 缩进
+          $readme = @(
+            "Veyra Windows 客户端 1.0.0",
+            "",
+            "运行 veyra-win-x64.exe 即可，无需安装。",
+            "wintun/ 目录下的 Wintun 驱动由 WireGuard 项目提供（GPL-2.0 或 MIT 双许可），",
+            "详见 THIRD_PARTY_LICENSES.md。",
+            "",
+            "首次运行会创建虚拟网卡，需要管理员权限。"
+          )
+          Set-Content -Path dist/README-Windows.txt -Value $readme -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyra-windows-x64
+          path: dist/
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Android 构建
+  build-android:
+    name: 构建 Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: 安装 Android NDK
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+
+      - name: 配置交叉编译链接器
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$NDK/armv7a-linux-androideabi24-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$NDK/x86_64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=$NDK/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CC_armv7_linux_androideabi=$NDK/armv7a-linux-androideabi24-clang" >> "$GITHUB_ENV"
+          echo "CC_x86_64_linux_android=$NDK/x86_64-linux-android24-clang" >> "$GITHUB_ENV"
+
+      - name: 编译三种 ABI 的原生库
+        working-directory: android/core
+        run: |
+          set -e
+          cargo build --release --target aarch64-linux-android
+          cargo build --release --target armv7-linux-androideabi
+          cargo build --release --target x86_64-linux-android
+
+      - name: 拷贝到 jniLibs
+        run: |
+          set -e
+          cp android/core/target/aarch64-linux-android/release/libveyra_core.so   android/app/src/main/jniLibs/arm64-v8a/
+          cp android/core/target/armv7-linux-androideabi/release/libveyra_core.so android/app/src/main/jniLibs/armeabi-v7a/
+          cp android/core/target/x86_64-linux-android/release/libveyra_core.so    android/app/src/main/jniLibs/x86_64/
+
+      - name: 构建 APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyra-android
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- 发布
+  release:
+    name: 发布产物
+    # 只在打 tag 时发布，且必须所有构建都成功
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, test, build-linux, build-windows, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载全部产物
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: 汇总并生成校验和
+        run: |
+          set -e
+          mkdir -p release
+          find artifacts -type f \( -name 'veyra-linux-*' -o -name 'veyra-win-*' -o -name '*.apk' \) -exec cp {} release/ \;
+          # 目录形式的产物（wintun）单独打包
+          if [ -d artifacts/veyra-windows-x64/wintun ]; then
+            cp -r artifacts/veyra-windows-x64/wintun release/ || true
+            cp artifacts/veyra-windows-x64/README-Windows.txt release/ || true
+          fi
+          cp CHANGELOG.md RELEASE_NOTES.md LICENSE NOTICE THIRD_PARTY_LICENSES.md release/ 2>/dev/null || true
+          cp veyra-server.example.toml release/ || true
+          cp deploy/veyra.service deploy/veyra-server.service release/ 2>/dev/null || true
+          cp install.sh release/ || true
+          cd release
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          body_path: RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+          generate_release_notes: true
