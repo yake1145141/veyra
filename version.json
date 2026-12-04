@@ -10,32 +10,36 @@
       "url": "/download/veyra-win-x64.exe",
       "size": 5918208,
       "sha256": "867d20bffa06d0e0e19c9874bb652c49122b09888d59f0d262eba373d96daa33",
-      "note": "未做代码签名，首次运行会触发 SmartScreen 警告"
+      "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
+      "installer": {
+        "size": 2131123,
+        "sha256": "e8c50196e4cb348781cbd69d4c1dd5c5c3547c04068f3e6dff9c9832dcaaea17",
+        "url": "/download/Veyra_1.0.0_x64-setup.exe",
+        "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时（Win11 自带，Win10 多数已随 Edge 安装）"
+      },
+      "portable": {
+        "size": 5966848,
+        "sha256": "572c45d36adc4d8afc214ab9d8bc55b04df844c56fac478de2d42a7444cc0c38",
+        "url": "/download/veyra-win-x64.exe",
+        "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放在同一目录"
+      }
     }
   },
   "android": {
-    "version": "1.0.0",
-    "url": "/download/veyra-android-1.0.0.apk",
     "size": 6897111,
     "sha256": "925c263675c563afcbe226f52a1a8ab0b8f41e48b5322d2daf01a52540d81381",
-    "min_sdk": 24,
-    "abis": [
-      "arm64-v8a",
-      "armeabi-v7a",
-      "x86_64"
-    ],
-    "note": "已使用发布密钥签名（v1+v2+v3）"
+    "url": "/download/veyra-android-1.0.0.apk"
   },
   "linux": {
     "amd64": {
-      "url": "/download/veyra-linux-amd64",
       "size": 2113200,
-      "sha256": "1b98a5ac804096f397bbbd4df0b20930fbc6275e36a003e4be95ff891e5e1211"
+      "sha256": "1b98a5ac804096f397bbbd4df0b20930fbc6275e36a003e4be95ff891e5e1211",
+      "url": "/download/veyra-linux-amd64"
     },
     "arm64": {
-      "url": "/download/veyra-linux-arm64",
       "size": 1738968,
-      "sha256": "94200b30af623f933d6f6242f4868809b5ad09f134328c963d34f9ec92e860fe"
+      "sha256": "94200b30af623f933d6f6242f4868809b5ad09f134328c963d34f9ec92e860fe",
+      "url": "/download/veyra-linux-arm64"
     },
     "_comment": "musl 静态链接，不依赖目标机 glibc 版本"
   },

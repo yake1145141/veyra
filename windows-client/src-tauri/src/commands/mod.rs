@@ -7,6 +7,8 @@
 //!   不是 Rust 的 Debug 输出。
 //! * 命令内部不弹任何窗口（没有 MessageBox），反馈全部走返回值或事件。
 
+use std::sync::Arc;
+
 use crate::config::{valid_server, CloseAction, Settings};
 use crate::dto::{
     snapshot_to_dto, ConnectResult, NetSnapshot, ServerTestResult, VersionInfo,
@@ -21,14 +23,14 @@ type R<T> = Result<T, String>;
 // ---------------------------------------------------------------- 设置
 
 #[tauri::command]
-pub fn get_settings(state: State<'_, AppState>) -> Settings {
+pub fn get_settings(state: State<'_, Arc<AppState>>) -> Settings {
     state.settings_snapshot()
 }
 
 #[tauri::command]
 pub fn save_settings(
     app: AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     settings: Settings,
 ) -> R<Settings> {
     // 服务器地址若给了就必须合法，避免把坏地址存进去
@@ -57,7 +59,7 @@ pub fn save_settings(
 }
 
 #[tauri::command]
-pub fn set_autostart(state: State<'_, AppState>, enabled: bool) -> R<bool> {
+pub fn set_autostart(state: State<'_, Arc<AppState>>, enabled: bool) -> R<bool> {
     let actual = crate::services::autostart::set_enabled(enabled);
     state.update_settings(|s| s.autostart = actual)?;
     Ok(actual)
@@ -105,7 +107,7 @@ pub fn get_version() -> VersionInfo {
 
 /// 列出所有已保存的网络及其是否在运行。
 #[tauri::command]
-pub fn list_networks(state: State<'_, AppState>) -> Vec<SavedNetView> {
+pub fn list_networks(state: State<'_, Arc<AppState>>) -> Vec<SavedNetView> {
     let settings = state.settings_snapshot();
     let engines = state.engines.lock().ok();
     settings
@@ -140,7 +142,7 @@ pub struct SavedNetView {
 
 /// 当前所有运行中网络的快照（总览页用）。
 #[tauri::command]
-pub fn get_snapshots(state: State<'_, AppState>) -> Vec<NetSnapshot> {
+pub fn get_snapshots(state: State<'_, Arc<AppState>>) -> Vec<NetSnapshot> {
     let Ok(engines) = state.engines.lock() else {
         return Vec::new();
     };
@@ -154,7 +156,7 @@ pub fn get_snapshots(state: State<'_, AppState>) -> Vec<NetSnapshot> {
 
 /// 单个网络的快照。
 #[tauri::command]
-pub fn get_snapshot(state: State<'_, AppState>, net: String) -> Option<NetSnapshot> {
+pub fn get_snapshot(state: State<'_, Arc<AppState>>, net: String) -> Option<NetSnapshot> {
     let engines = state.engines.lock().ok()?;
     let r = engines.get(&net)?;
     let snap = r.engine.snap.lock().ok()?;
@@ -168,7 +170,7 @@ pub fn get_snapshot(state: State<'_, AppState>, net: String) -> Option<NetSnapsh
 #[tauri::command]
 pub async fn connect(
     app: AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     net: String,
     password: String,
     server: Option<String>,
@@ -299,7 +301,7 @@ pub async fn connect(
 #[tauri::command]
 pub fn forget_network(
     app: AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     net: String,
 ) -> R<Settings> {
     // 先停掉
@@ -330,13 +332,13 @@ pub fn forget_network(
 ///
 /// 只在本地进程内返回，不写日志；前端只在密码输入框里使用。
 #[tauri::command]
-pub fn get_saved_password(state: State<'_, AppState>, net: String) -> Option<String> {
+pub fn get_saved_password(state: State<'_, Arc<AppState>>, net: String) -> Option<String> {
     state.settings_snapshot().password_of(&net)
 }
 
 /// 断开并移除某个网络。
 #[tauri::command]
-pub fn disconnect(app: AppHandle, state: State<'_, AppState>, net: String) -> R<()> {
+pub fn disconnect(app: AppHandle, state: State<'_, Arc<AppState>>, net: String) -> R<()> {
     let engine = {
         let mut engines = state.engines.lock().map_err(|_| "引擎状态锁被污染")?;
         engines.remove(&net).map(|r| r.engine)
@@ -365,19 +367,19 @@ pub fn disconnect(app: AppHandle, state: State<'_, AppState>, net: String) -> R<
 // ---------------------------------------------------------------- 设备操作
 
 #[tauri::command]
-pub fn kick_device(state: State<'_, AppState>, net: String, device: String) -> R<()> {
+pub fn kick_device(state: State<'_, Arc<AppState>>, net: String, device: String) -> R<()> {
     with_engine(&state, &net, |e| e.kick(device.clone()))?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn unban_device(state: State<'_, AppState>, net: String, device: String) -> R<()> {
+pub fn unban_device(state: State<'_, Arc<AppState>>, net: String, device: String) -> R<()> {
     with_engine(&state, &net, |e| e.unban(device.clone()))?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn rename_self(state: State<'_, AppState>, net: String, name: String) -> R<()> {
+pub fn rename_self(state: State<'_, Arc<AppState>>, net: String, name: String) -> R<()> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("名字不能为空".into());
@@ -391,13 +393,13 @@ pub fn rename_self(state: State<'_, AppState>, net: String, name: String) -> R<(
 }
 
 #[tauri::command]
-pub fn ping_peer(state: State<'_, AppState>, net: String, id: u32) -> R<()> {
+pub fn ping_peer(state: State<'_, Arc<AppState>>, net: String, id: u32) -> R<()> {
     with_engine(&state, &net, |e| e.ping(id))?;
     Ok(())
 }
 
 fn with_engine<F: FnOnce(&Engine)>(
-    state: &State<'_, AppState>,
+    state: &State<'_, Arc<AppState>>,
     net: &str,
     f: F,
 ) -> R<()> {
@@ -525,7 +527,7 @@ pub fn export_logs() -> R<String> {
 // ---------------------------------------------------------------- 诊断
 
 #[tauri::command]
-pub async fn run_diagnostics(state: State<'_, AppState>) -> R<String> {
+pub async fn run_diagnostics(state: State<'_, Arc<AppState>>) -> R<String> {
     let nets: Vec<(String, bool)> = {
         let engines = state.engines.lock().map_err(|_| "引擎状态锁被污染")?;
         engines
@@ -590,7 +592,7 @@ pub async fn install_update(info: crate::update::UpdateInfo) -> R<String> {
 
 /// 关闭窗口：按用户设置的「关闭行为」决定最小化到托盘还是退出。
 #[tauri::command]
-pub fn close_window(app: AppHandle, state: State<'_, AppState>) -> R<()> {
+pub fn close_window(app: AppHandle, state: State<'_, Arc<AppState>>) -> R<()> {
     let action = state
         .settings_snapshot()
         .close_action;
@@ -615,7 +617,7 @@ pub fn close_window(app: AppHandle, state: State<'_, AppState>) -> R<()> {
 
 /// 真正退出（托盘菜单「退出」用）。
 #[tauri::command]
-pub fn quit_app(app: AppHandle, state: State<'_, AppState>) {
+pub fn quit_app(app: AppHandle, state: State<'_, Arc<AppState>>) {
     if let Ok(mut q) = state.quitting.lock() {
         *q = true;
     }

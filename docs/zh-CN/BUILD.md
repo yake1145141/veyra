@@ -131,6 +131,11 @@ cd windows-client
 npx tauri build --target x86_64-pc-windows-gnu --bundles nsis
 ```
 
+> **必须用 `npx tauri build`，不要用 `cargo build --release`。**
+> 直接 `cargo build` 不会启用 `tauri/custom-protocol` 特性，Tauri 会当作开发模式
+> 去连 `http://localhost:5173`，运行起来是一张 `ERR_CONNECTION_REFUSED` 白页，
+> 而且不会有任何报错提示。CLI 会自动加上这个特性。
+
 产物：
 
 | 文件 | 说明 |

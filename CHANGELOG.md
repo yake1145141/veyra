@@ -145,6 +145,14 @@
   并告警，已移到 `[Unit]`。
 - **`veyra-desktop` 安装包的 publisher 被推导成标识符片段**（如 `axzt`）：
   在 `tauri.conf.json` 里显式声明 `bundle.publisher` 与 `copyright`。
+- **Windows 客户端一启动就报「后端服务不可用」**：`.manage(state)` 注册的是
+  `Arc<AppState>`，而 18 个命令声明的是 `State<'_, AppState>`，类型不匹配导致
+  Tauri 运行时找不到状态（`state not managed for field 'state'`）。统一改为
+  `State<'_, Arc<AppState>>`。
+- **Windows 客户端窗口拖不动、标题栏按钮无反应**：缺少 `capabilities` 目录。
+  Tauri 2 对 `core:` 插件命令有权限校验，`start_dragging` / `minimize` /
+  `toggle_maximize` 未授权时被**静默拒绝**（不报错）。新增
+  `src-tauri/capabilities/default.json` 显式授权。
 
 - **客户端不再内置任何服务器地址**（三端）。此前 `DEFAULT_SUP` / `SUPERNODE` /
   `VeyraCore.SUPERNODE` 都硬编码了运营方地址，用户无法决定数据发往何处。
