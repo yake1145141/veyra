@@ -10,15 +10,28 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::identity;
-use crate::msgs::{Ctrl, PeerInfo};
+use veyra_core::auth::build_join_request;
+use veyra_core::identity::DeviceIdentity;
+use veyra_core::kdf::{self, NetworkParams};
+
+use crate::msgs::{Ctrl, JoinAuth, PeerInfo, PROTO_VERSION};
 use crate::tap;
 use crate::wire;
 
+/// 设备本地状态。
+///
+/// 1.0.0 起设备身份是 **Ed25519 私钥**，`device` 只是由公钥派生出的展示码。
+/// 私钥单独存在 `identity.key` 里，权限 0600，与这个文件分开，
+/// 避免把可执行/可分享的配置文件误传出去时泄露私钥。
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct DeviceFile {
+    /// 设备码（由公钥派生，展示用；不再是身份本身）
+    #[serde(default)]
     pub device: String,
     pub name: String,
+    /// 兼容 0.7.8 的旧字段：迁移时用于识别「旧设备码」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_device: Option<String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -86,31 +99,90 @@ fn device_path() -> String {
     }
 }
 
+/// 私钥文件路径：与 device.json 同目录，但单独存放。
+fn identity_key_path() -> String {
+    let d = device_path();
+    let dir = std::path::Path::new(&d)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    dir.join("identity.key").to_string_lossy().to_string()
+}
+
+/// 加载或生成设备身份密钥。
+///
+/// Linux 的凭据保护说明：文件权限 0600，属主为运行用户。没有系统级密钥库时
+/// 这是合理的降级方案，但它**不能**防御 root 或被攻破的同用户进程。
+/// 部署文档里明确写出这一限制。
+pub fn load_identity() -> DeviceIdentity {
+    let p = identity_key_path();
+    if let Ok(raw) = std::fs::read(&p) {
+        if raw.len() == 32 {
+            let mut seed = [0u8; 32];
+            seed.copy_from_slice(&raw);
+            return DeviceIdentity::from_secret_bytes(seed);
+        }
+    }
+    let id = DeviceIdentity::generate();
+    if let Some(dir) = std::path::Path::new(&p).parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    // 先以 0600 创建再写入，避免中间态被读到
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&p)
+        {
+            let _ = f.write_all(&id.secret_bytes());
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::fs::write(&p, id.secret_bytes());
+    }
+    id
+}
+
 pub fn load_device() -> DeviceFile {
+    let identity = load_identity();
+    let code = identity.device_code();
     let p = device_path();
+
     if let Ok(s) = std::fs::read_to_string(&p) {
         if let Ok(mut d) = serde_json::from_str::<DeviceFile>(&s) {
-            if !d.device.is_empty() {
-                if d.name.trim().is_empty() {
-                    d.name = hostname();
-                    if d.name.is_empty() {
-                        d.name = d.device.clone();
-                    }
-                    save_device(&d);
-                }
-                return d;
+            // 迁移：旧版 device.json 里的设备码不是公钥派生的，
+            // 保留到 legacy_device 里仅供展示，真正的身份改用公钥。
+            if !d.device.is_empty() && d.device != code && d.legacy_device.is_none() {
+                d.legacy_device = Some(d.device.clone());
             }
+            let changed = d.device != code;
+            d.device = code;
+            if d.name.trim().is_empty() {
+                d.name = hostname();
+                if d.name.is_empty() {
+                    d.name = d.device.clone();
+                }
+            }
+            if changed {
+                save_device(&d);
+            }
+            return d;
         }
     }
     let mut d = DeviceFile {
-        device: identity::gen_device_code(),
+        device: code,
         name: hostname(),
+        legacy_device: None,
     };
     if d.name.is_empty() {
         d.name = d.device.clone();
     }
     save_device(&d);
-    let _ = &mut d;
     d
 }
 
@@ -229,10 +301,46 @@ fn tcp_shim(sup: SocketAddr, client_addr: SocketAddr) -> std::io::Result<SocketA
     Ok(fake_sup)
 }
 
+/// 向服务端查询网络公开参数（盐）。
+///
+/// 盐是 Argon2id 的公开输入，必须先拿到才能派生密钥，所以注册前先问一次。
+/// 返回 `(salt_hex, exists, server_proto)`。
+fn fetch_net_info(
+    udp: &UdpSocket,
+    sup: SocketAddr,
+    net: &str,
+    timeout: Duration,
+) -> Result<(String, bool, u16)> {
+    let m = Ctrl::NetInfo { net: net.to_string() };
+    let b = serde_json::to_vec(&m)?;
+    udp.send_to(&b, sup)?;
+
+    let deadline = Instant::now() + timeout;
+    let mut buf = [0u8; 4096];
+    loop {
+        if Instant::now() >= deadline {
+            anyhow::bail!("查询网络参数超时（服务端无响应）");
+        }
+        match udp.recv_from(&mut buf) {
+            Ok((n, from)) if from == sup => {
+                if let Ok(Ctrl::NetInfoReply { salt, exists, proto, .. }) =
+                    serde_json::from_slice::<Ctrl>(&buf[..n])
+                {
+                    return Ok((salt, exists, proto));
+                }
+            }
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool) -> Result<()> {
     let dev_file = load_device();
-    let psk = identity::data_key(net, password);
-    let auth = identity::auth_proof(net, password);
+    let identity = load_identity();
 
     let mode = cfg.tap_mode();
     let mut dev = tap::TapDevice::open(&cfg.node.tap, mode)?;
@@ -246,6 +354,37 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
     wire::tune_socket(&udp, 8 * 1024 * 1024);
     let mut sup: SocketAddr = cfg.supernode.addr.to_socket_addrs()?.next().context("supernode 地址无效")?;
     println!("[sup] {sup}  网络={net}  设备={}", dev_file.device);
+
+    // 取网络盐 -> Argon2id 派生 -> 得到 verify_key（交给服务端）与 data_key（只留本地）
+    let (salt_hex, exists, server_proto) = fetch_net_info(&udp, sup, net, Duration::from_secs(5))?;
+    if server_proto < PROTO_VERSION {
+        anyhow::bail!(
+            "服务端协议版本为 {server_proto}，本客户端需要 {PROTO_VERSION}，请升级服务端"
+        );
+    }
+    if !exists && !create {
+        anyhow::bail!("网络不存在（如需创建请加 --create）");
+    }
+    // 网络还不存在时，用随机盐；创建成功后服务端会保存它
+    let exists_at_start = exists;
+    let salt_hex = if exists && !salt_hex.is_empty() {
+        salt_hex
+    } else {
+        hex::encode(kdf::gen_salt())
+    };
+    let salt = {
+        let raw = hex::decode(&salt_hex).context("服务端返回的盐不是合法 hex")?;
+        if raw.len() != kdf::SALT_LEN {
+            anyhow::bail!("服务端返回的盐长度非法");
+        }
+        let mut s = [0u8; kdf::SALT_LEN];
+        s.copy_from_slice(&raw);
+        s
+    };
+    let keys = kdf::derive_keys(net, password, &salt, NetworkParams::DEFAULT)
+        .map_err(|e| anyhow::anyhow!("密钥派生失败: {e}"))?;
+    let psk = keys.data_key;
+    println!("[kdf] Argon2id 派生完成（协议 v{}）", PROTO_VERSION);
 
     // 共享状态（给控制接口用）
     let snap = Arc::new(Mutex::new(Snapshot {
@@ -337,15 +476,35 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
 
         let now = Instant::now();
         if now.duration_since(last_reg) >= Duration::from_secs(2) {
+            // 每次注册都用新的时间戳和 nonce，服务端才不会当成重放
+            let jr = build_join_request(&identity, &keys, net, veyra_core::identity::now_secs());
             let m = Ctrl::Reg {
+                proto: PROTO_VERSION,
                 device: dev_file.device.clone(),
                 name: dev_file.name.clone(),
                 net: net.to_string(),
-                auth: auth.clone(),
+                auth: Some(JoinAuth {
+                    pubkey: hex::encode(jr.challenge.public_key),
+                    ts: jr.challenge.timestamp,
+                    nonce: hex::encode(jr.challenge.nonce),
+                    proof: hex::encode(jr.password_proof),
+                    sig: hex::encode(jr.signature),
+                }),
                 mode: if mode == tap::Mode::L3 { "l3".into() } else { "l2".into() },
                 tcp_port: cfg.node.port + 1,
                 create,
                 locals: local_addrs(cfg.node.port),
+                // 只有创建网络时才提交验证密钥和盐
+                verify_key: if create && !exists_at_start {
+                    Some(hex::encode(keys.verify_key))
+                } else {
+                    None
+                },
+                salt: if create && !exists_at_start {
+                    Some(salt_hex.clone())
+                } else {
+                    None
+                },
             };
             if let Ok(b) = serde_json::to_vec(&m) {
                 let _ = udp.send_to(&b, sup);

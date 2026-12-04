@@ -18,7 +18,6 @@ use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 mod client;
 mod config;
-mod identity;
 mod msgs;
 mod server;
 mod server_cfg;
@@ -664,41 +663,20 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// 读取本机设备码。
+///
+/// 1.0.0 起设备码由 Ed25519 公钥派生，真正的身份在 `identity.key` 里。
+/// 这里直接复用客户端模块的加载逻辑，避免出现「命令行显示的设备码
+/// 和实际注册用的设备码不一致」这种坑。
 fn client_device() -> String {
-    if let Ok(p) = std::env::var("VEYRA_DEVICE_FILE") {
-        if let Ok(s) = std::fs::read_to_string(&p) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
-                if let Some(d) = v["device"].as_str() {
-                    return d.to_string();
-                }
-            }
-        }
-        let code = identity::gen_device_code();
-        if let Some(dir) = std::path::Path::new(&p).parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&p, serde_json::json!({"device": code, "name": ""}).to_string());
-        return code;
+    #[cfg(unix)]
+    {
+        crate::client::load_device().device
     }
-    let p = if std::path::Path::new("/etc/veyra").exists() {
-        "/etc/veyra/device.json".to_string()
-    } else {
-        format!("{}/.config/veyra/device.json", std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
-    };
-    if let Ok(s) = std::fs::read_to_string(&p) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
-            if let Some(d) = v["device"].as_str() {
-                return d.to_string();
-            }
-        }
+    #[cfg(not(unix))]
+    {
+        String::new()
     }
-    let code = identity::gen_device_code();
-    let body = serde_json::json!({"device": code, "name": ""});
-    if let Some(dir) = std::path::Path::new(&p).parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(&p, serde_json::to_string_pretty(&body).unwrap_or_default());
-    code
 }
 
 fn print_snap(v: &serde_json::Value) {

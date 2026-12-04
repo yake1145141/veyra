@@ -9,14 +9,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::identity;
-use crate::msgs::{Ctrl, PeerInfo};
+use veyra_core::auth::verify_join_request;
+use veyra_core::identity::{device_code_from_public, now_secs, JoinChallenge, NonceCache};
+use veyra_core::VeyraError;
+
+use crate::msgs::{Ctrl, JoinAuth, PeerInfo, PROTO_VERSION};
 use crate::wire;
 
+/// 一个网络持久化的状态。
+///
+/// 1.0.0 的关键变化：
+/// * `verify_key` 取代了明文 `auth` 证明。服务端只保存 HMAC 验证密钥，
+///   **不保存密码，也永远拿不到数据密钥**。
+/// * `salt` 是网络创建时随机生成的盐，客户端用它做 Argon2id 派生。
+/// * `devices` 保存「设备码 → 公钥」绑定，用于防冒充与吊销。
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Network {
-    /// 控制面鉴权验证值
-    pub auth: String,
+    /// 口令验证密钥（hex，32 字节）。不是密码，也不是数据密钥。
+    #[serde(default)]
+    pub verify_key: String,
+    /// Argon2id 盐（hex，16 字节）
+    #[serde(default)]
+    pub salt: String,
     /// 本网络占用的 100.64.X.0/24 里的 X
     #[serde(default)]
     pub cidr: u8,
@@ -25,6 +39,21 @@ pub struct Network {
     pub banned: HashSet<String>,
     /// 设备码 -> 虚拟 IP 末位（长期绑定）
     pub vip_of: HashMap<String, u8>,
+    /// 设备身份登记：设备码 -> (公钥 hex, 是否吊销, 首次登记时间)
+    #[serde(default)]
+    pub devices: HashMap<String, DeviceEntry>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct DeviceEntry {
+    /// 设备公钥（hex，32 字节）
+    pub pubkey: String,
+    /// 是否已被房主吊销
+    #[serde(default)]
+    pub revoked: bool,
+    /// 首次登记时间（Unix 秒）
+    #[serde(default)]
+    pub first_seen: u64,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -91,6 +120,8 @@ struct Inner {
     nets: HashMap<String, Network>,
     peers: HashMap<u32, Peer>,
     next_id: u32,
+    /// 全局 nonce 缓存，用于拒绝重放的注册请求
+    nonces: NonceCache,
 }
 
 struct Counters {
@@ -98,6 +129,8 @@ struct Counters {
     dropped_rate: AtomicU64,
     regs: AtomicU64,
     rejected: AtomicU64,
+    /// 口令校验失败次数（用于发现爆破行为）
+    auth_failed: AtomicU64,
     started: Instant,
 }
 
@@ -228,6 +261,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
         nets: HashMap::new(),
         peers: HashMap::new(),
         next_id: 1,
+        nonces: NonceCache::new(),
     }));
     {
         let mut g = inner.lock().unwrap();
@@ -239,6 +273,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
         dropped_rate: AtomicU64::new(0),
         regs: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
+        auth_failed: AtomicU64::new(0),
         started: Instant::now(),
     });
     let bucket = Arc::new(Mutex::new(Bucket::new(cfg.relay_mbps)));
@@ -351,11 +386,54 @@ pub fn run(cfg: Cfg) -> Result<()> {
                     // 控制面
                     if let Some(t) = text {
                         match serde_json::from_str::<Ctrl>(&t) {
-                            Ok(Ctrl::Reg { device, name, net, auth, mode, tcp_port, create, locals }) => {
+                            Ok(Ctrl::Reg {
+                                proto,
+                                device,
+                                name,
+                                net,
+                                auth,
+                                mode,
+                                tcp_port: _,
+                                create,
+                                locals,
+                                verify_key,
+                                salt,
+                            }) => {
                                 let reply = handle_reg(
-                                    &inner, &cnt, &cfg.state_dir, &device, &name, &net, &auth,
-                                    &mode, src, tcp_port, create, locals,
+                                    &inner,
+                                    &cnt,
+                                    &cfg.state_dir,
+                                    RegArgs {
+                                        proto,
+                                        device: &device,
+                                        name: &name,
+                                        net: &net,
+                                        auth: auth.as_ref(),
+                                        mode: &mode,
+                                        src,
+                                        create,
+                                        locals,
+                                        verify_key: verify_key.as_deref(),
+                                        salt: salt.as_deref(),
+                                    },
                                 );
+                                send_ctrl(&udp, src, &reply);
+                            }
+                            Ok(Ctrl::NetInfo { net }) => {
+                                // 只返回公开参数：盐不是秘密，验证密钥绝不外泄
+                                let (exists, salt) = {
+                                    let g = inner.lock().unwrap();
+                                    match g.nets.get(&net) {
+                                        Some(n) => (true, n.salt.clone()),
+                                        None => (false, String::new()),
+                                    }
+                                };
+                                let reply = Ctrl::NetInfoReply {
+                                    net,
+                                    exists,
+                                    salt,
+                                    proto: PROTO_VERSION,
+                                };
                                 send_ctrl(&udp, src, &reply);
                             }
                             Ok(Ctrl::Kick { device }) => {
@@ -446,64 +524,191 @@ pub fn run(cfg: Cfg) -> Result<()> {
     }
 }
 
-fn handle_reg(
-    inner: &Shared,
-    cnt: &Arc<Counters>,
-    state_dir: &str,
-    device: &str,
-    name: &str,
-    net: &str,
-    auth: &str,
-    mode: &str,
+/// 注册请求的参数包（避免函数签名过长）。
+struct RegArgs<'a> {
+    proto: u16,
+    device: &'a str,
+    name: &'a str,
+    net: &'a str,
+    auth: Option<&'a JoinAuth>,
+    mode: &'a str,
     src: SocketAddr,
-    _tcp_port: u16,
     create: bool,
     locals: Vec<String>,
-) -> Ctrl {
-    if net.is_empty() || device.is_empty() {
-        return Ctrl::Peers { peers: vec![], your_id: 0, your_vip: None, owner: false, net: net.into(), err: Some("参数不完整".into()), banned: vec![] };
+    verify_key: Option<&'a str>,
+    salt: Option<&'a str>,
+}
+
+/// 把 hex 解成定长字节数组。
+fn hex_fixed<const N: usize>(s: &str, what: &'static str) -> Result<[u8; N], VeyraError> {
+    let raw = hex::decode(s.trim()).map_err(|_| VeyraError::Malformed(what))?;
+    if raw.len() != N {
+        return Err(VeyraError::Malformed(what));
     }
+    let mut out = [0u8; N];
+    out.copy_from_slice(&raw);
+    Ok(out)
+}
+
+fn handle_reg(inner: &Shared, cnt: &Arc<Counters>, state_dir: &str, a: RegArgs<'_>) -> Ctrl {
+    let net = a.net;
+
+    // 协议版本分流：旧客户端得到明确的升级提示，而不是无限重试
+    if a.proto < PROTO_VERSION {
+        cnt.rejected.fetch_add(1, Ordering::Relaxed);
+        return Ctrl::error(net, "upgrade_required", "客户端版本过旧，请升级到 1.0.0 或更新版本");
+    }
+    if a.proto > PROTO_VERSION {
+        cnt.rejected.fetch_add(1, Ordering::Relaxed);
+        return Ctrl::error(net, "server_outdated", "服务端版本过旧，请联系服务端管理员升级");
+    }
+
+    if net.is_empty() || a.device.is_empty() {
+        return Ctrl::error(net, "malformed", "参数不完整");
+    }
+    let Some(auth) = a.auth else {
+        return Ctrl::error(net, "malformed", "缺少签名注册材料");
+    };
+
+    // 解析密码学材料
+    let pubkey = match hex_fixed::<32>(&auth.pubkey, "设备公钥格式非法") {
+        Ok(v) => v,
+        Err(e) => return Ctrl::error(net, e.code(), &e.to_string()),
+    };
+    let nonce = match hex_fixed::<16>(&auth.nonce, "nonce 格式非法") {
+        Ok(v) => v,
+        Err(e) => return Ctrl::error(net, e.code(), &e.to_string()),
+    };
+    let proof = match hex_fixed::<32>(&auth.proof, "口令证明格式非法") {
+        Ok(v) => v,
+        Err(e) => return Ctrl::error(net, e.code(), &e.to_string()),
+    };
+    let sig = match hex_fixed::<64>(&auth.sig, "签名格式非法") {
+        Ok(v) => v,
+        Err(e) => return Ctrl::error(net, e.code(), &e.to_string()),
+    };
+
+    // 设备码必须由公钥派生（挡住「用别人的设备码配自己的公钥」）
+    if device_code_from_public(&pubkey) != a.device {
+        cnt.rejected.fetch_add(1, Ordering::Relaxed);
+        return Ctrl::error(net, "device_mismatch", "设备标识与公钥不匹配");
+    }
+
+    let challenge = JoinChallenge {
+        identity_version: veyra_core::identity::IDENTITY_VERSION,
+        network: net.to_string(),
+        device_code: a.device.to_string(),
+        public_key: pubkey,
+        timestamp: auth.ts,
+        nonce,
+    };
+    let req = veyra_core::auth::JoinRequest {
+        challenge: challenge.clone(),
+        password_proof: proof,
+        signature: sig,
+    };
+
+    let now = now_secs();
     let mut g = inner.lock().unwrap();
 
-    // 没带名字的用设备码兜底（避免别人看到空白）
-    let name = if name.trim().is_empty() { device } else { name };
-    let name = name.to_string();
-
-    // 网络不存在
+    // 网络不存在：要求创建时，登记客户端提交的验证密钥与盐
     if !g.nets.contains_key(net) {
-        if !create {
+        if !a.create {
             cnt.rejected.fetch_add(1, Ordering::Relaxed);
-            return Ctrl::Peers { peers: vec![], your_id: 0, your_vip: None, owner: false, net: net.into(), err: Some("网络不存在".into()), banned: vec![] };
+            return Ctrl::error(net, "network_not_found", "网络不存在");
         }
-        let mut n = Network::default();
-        n.auth = auth.to_string();
-        n.owner = device.to_string();
-        n.cidr = alloc_cidr(&g.nets);
-        n.vip_of.insert(device.to_string(), 2);
+        let Some(vk_hex) = a.verify_key else {
+            return Ctrl::error(net, "malformed", "创建网络必须提交验证密钥");
+        };
+        let Some(salt_hex) = a.salt else {
+            return Ctrl::error(net, "malformed", "创建网络必须提交盐");
+        };
+        if hex_fixed::<32>(vk_hex, "验证密钥格式非法").is_err() {
+            return Ctrl::error(net, "malformed", "验证密钥格式非法");
+        }
+        if hex_fixed::<16>(salt_hex, "盐格式非法").is_err() {
+            return Ctrl::error(net, "malformed", "盐格式非法");
+        }
+        let mut n = Network {
+            verify_key: vk_hex.trim().to_ascii_lowercase(),
+            salt: salt_hex.trim().to_ascii_lowercase(),
+            cidr: alloc_cidr(&g.nets),
+            owner: a.device.to_string(),
+            ..Default::default()
+        };
+        n.vip_of.insert(a.device.to_string(), 2);
         g.nets.insert(net.to_string(), n);
         save(&g, state_dir);
         let c = g.nets.get(net).map(|n| n.cidr).unwrap_or(0);
-        println!("[net] 创建 {net} owner={device} 网段=100.64.{c}.0/24");
+        println!("[net] 创建 {net} owner={} 网段=100.64.{c}.0/24", a.device);
     }
 
     let netref = g.nets.get(net).cloned().unwrap();
-    if netref.banned.contains(device) {
+    let verify_key = match hex_fixed::<32>(&netref.verify_key, "服务端保存的验证密钥已损坏") {
+        Ok(v) => v,
+        Err(e) => return Ctrl::error(net, e.code(), &e.to_string()),
+    };
+
+    // 完整校验：版本 → 设备码 → 签名 → 时间窗 → 口令 → nonce
+    if let Err(e) = verify_join_request(&req, &verify_key, now, &mut g.nonces) {
         cnt.rejected.fetch_add(1, Ordering::Relaxed);
-        return Ctrl::Peers { peers: vec![], your_id: 0, your_vip: None, owner: false, net: net.into(), err: Some("你已被房主移出该网络".into()), banned: vec![] };
+        // 口令错误单独计数，方便运维判断是不是有人在爆破
+        if e == VeyraError::BadPassword {
+            cnt.auth_failed.fetch_add(1, Ordering::Relaxed);
+        }
+        println!("[reg] 拒绝 {} net={net}: {e}", a.device);
+        return Ctrl::error(net, e.code(), &e.to_string());
     }
-    if netref.auth != auth {
+
+    // 设备身份登记：公钥必须与首次登记一致，且未被吊销
+    let entry = g
+        .nets
+        .get(net)
+        .and_then(|n| n.devices.get(a.device))
+        .cloned();
+    match entry {
+        Some(e) if e.revoked => {
+            cnt.rejected.fetch_add(1, Ordering::Relaxed);
+            return Ctrl::error(net, "device_revoked", "设备已被房主吊销，需要重新授权");
+        }
+        Some(e) if e.pubkey != hex::encode(pubkey) => {
+            cnt.rejected.fetch_add(1, Ordering::Relaxed);
+            println!("[reg] 设备身份冲突 net={net} device={}", a.device);
+            return Ctrl::error(net, "device_mismatch", "设备身份与登记记录不一致");
+        }
+        Some(_) => {}
+        None => {
+            if let Some(n) = g.nets.get_mut(net) {
+                n.devices.insert(
+                    a.device.to_string(),
+                    DeviceEntry {
+                        pubkey: hex::encode(pubkey),
+                        revoked: false,
+                        first_seen: now,
+                    },
+                );
+            }
+        }
+    }
+
+    // 黑名单（房主主动移出）优先于一切
+    if netref.banned.contains(a.device) {
         cnt.rejected.fetch_add(1, Ordering::Relaxed);
-        return Ctrl::Peers { peers: vec![], your_id: 0, your_vip: None, owner: false, net: net.into(), err: Some("网络密码错误".into()), banned: vec![] };
+        return Ctrl::error(net, "device_banned", "你已被房主移出该网络");
     }
+
+    // 没带名字的用设备码兜底（避免别人看到空白）
+    let name = if a.name.trim().is_empty() { a.device } else { a.name };
+    let name = name.to_string();
 
     // 分配 VIP（长期绑定）
     let vip_last = {
         let n = g.nets.get_mut(net).unwrap();
-        if let Some(v) = n.vip_of.get(device) {
+        if let Some(v) = n.vip_of.get(a.device) {
             *v
         } else {
             let v = next_vip(&mut *n).unwrap_or(2);
-            n.vip_of.insert(device.to_string(), v);
+            n.vip_of.insert(a.device.to_string(), v);
             v
         }
     };
@@ -511,10 +716,11 @@ fn handle_reg(
     let vip = format!("100.64.{cidr}.{vip_last}");
 
     // 复用或新建 peer
-    let id = if let Some(p) = g.peers.values_mut().find(|p| p.device == device && p.net == net) {
+    let id = if let Some(p) = g.peers.values_mut().find(|p| p.device == a.device && p.net == net) {
         p.name = name.to_string();
-        p.mode = mode.to_string();
-        p.udp = Some(src);
+        p.mode = a.mode.to_string();
+        p.udp = Some(a.src);
+        p.locals = a.locals.clone();
         p.last = Instant::now();
         p.id
     } else {
@@ -522,15 +728,15 @@ fn handle_reg(
         g.next_id += 1;
         g.peers.insert(id, Peer {
             id,
-            device: device.to_string(),
+            device: a.device.to_string(),
             net: net.to_string(),
             name: name.to_string(),
             vip: vip.clone(),
-            mode: mode.to_string(),
-            owner: netref.owner == device,
-            udp: Some(src),
+            mode: a.mode.to_string(),
+            owner: netref.owner == a.device,
+            udp: Some(a.src),
             tcp: None,
-            locals: locals.clone(),
+            locals: a.locals.clone(),
             last: Instant::now(),
         });
         id
@@ -539,7 +745,7 @@ fn handle_reg(
     save(&g, state_dir);
 
     let list = peers_of(&g, net, id);
-    let is_owner = netref.owner == device;
+    let is_owner = netref.owner == a.device;
     let banned: Vec<String> = if is_owner {
         g.nets.get(net).map(|n| n.banned.iter().cloned().collect()).unwrap_or_default()
     } else {
@@ -552,7 +758,9 @@ fn handle_reg(
         owner: is_owner,
         net: net.to_string(),
         err: None,
+        err_code: None,
         banned,
+        salt: Some(netref.salt.clone()),
     }
 }
 
@@ -583,9 +791,39 @@ fn tcp_conn(
 
         if buf[0] == b'{' {
             let t = String::from_utf8_lossy(&buf).to_string();
-            if let Ok(Ctrl::Reg { device, name, net, auth, mode, tcp_port, create, locals }) = serde_json::from_str::<Ctrl>(&t) {
+            if let Ok(Ctrl::Reg {
+                proto,
+                device,
+                name,
+                net,
+                auth,
+                mode,
+                tcp_port: _,
+                create,
+                locals,
+                verify_key,
+                salt,
+            }) = serde_json::from_str::<Ctrl>(&t)
+            {
                 let src = peer_addr.unwrap_or_else(|| "0.0.0.0:0".parse().unwrap());
-                let reply = handle_reg(&inner, &cnt, &state_dir, &device, &name, &net, &auth, &mode, src, tcp_port, create, locals);
+                let reply = handle_reg(
+                    &inner,
+                    &cnt,
+                    &state_dir,
+                    RegArgs {
+                        proto,
+                        device: &device,
+                        name: &name,
+                        net: &net,
+                        auth: auth.as_ref(),
+                        mode: &mode,
+                        src,
+                        create,
+                        locals,
+                        verify_key: verify_key.as_deref(),
+                        salt: salt.as_deref(),
+                    },
+                );
                 // 记录 tcp 写端与 id
                 if let Ctrl::Peers { your_id, .. } = &reply {
                     my_id = Some(*your_id);
@@ -673,12 +911,6 @@ fn metrics_server(addr: String, inner: Shared, cnt: Arc<Counters>) {
             });
         }
     }
-}
-
-// 让 identity 模块的派生函数参与编译检查（服务端不保存密码，仅校验 auth）
-#[allow(dead_code)]
-fn _unused() {
-    let _ = identity::auth_proof("n", "p");
 }
 
 /// 本机管理接口：/run/veyra-admin.sock，一行一个 JSON 请求
