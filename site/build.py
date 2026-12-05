@@ -131,6 +131,46 @@ def main() -> int:
                 else:
                     missing.append(f"dist/{fname}（SHA256SUMS 中列出但不存在）")
 
+    # ------------------------------------------------------------ 缓存穿透
+    # CDN（阿里云 ESA）会按自己的规则改写 Cache-Control，把下载目录缓存 7 天，
+    # 覆盖源站设的 5 分钟。结果是发新版后用户仍下到旧包——这个坑已经踩过一次。
+    #
+    # 解法：给页面里的下载链接加内容哈希查询串（?v=<sha256 前 8 位>）。
+    # 文件内容一变 URL 就变，CDN 自然回源取新的，不依赖任何缓存配置。
+    print("\n注入下载链接的内容哈希：")
+    sums_map: dict[str, str] = {}
+    if os.path.exists(os.path.join(dl, "SHA256SUMS")):
+        with io.open(os.path.join(dl, "SHA256SUMS"), encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    h, n = line.split(None, 1)
+                    sums_map[n.strip()] = h
+
+    ver_re = re.compile(r'(/download/[A-Za-z0-9._\-]+)(?![?A-Za-z0-9._\-])')
+    injected = 0
+    for name in ("index.html", "download.html", "docs.html"):
+        p = os.path.join(www, name)
+        if not os.path.exists(p):
+            continue
+        with io.open(p, encoding="utf-8") as f:
+            html = f.read()
+
+        def add_ver(m: re.Match) -> str:
+            nonlocal injected
+            url = m.group(1)
+            fname = url[len("/download/"):]
+            h = sums_map.get(fname)
+            if not h:
+                return url
+            injected += 1
+            return f"{url}?v={h[:8]}"
+
+        new_html = ver_re.sub(add_ver, html)
+        if new_html != html:
+            with io.open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(new_html)
+    print(f"  已给 {injected} 处链接加版本串")
+
     # ------------------------------------------------------------ 链接校验
     refs: set[str] = set()
     pat = re.compile(r"/download/[A-Za-z0-9._\-]+")
