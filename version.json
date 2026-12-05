@@ -32,8 +32,8 @@
   },
   "linux": {
     "amd64": {
-      "size": 2132128,
-      "sha256": "12207b60b532deeae44cc971a04c5e5a5d4b8d398c9e05c6475ed782b4d45262",
+      "size": 2136352,
+      "sha256": "afc30d78a1bfea4097092515e0f1c6d5ad4d424f2e031b328264ecd3b75220ac",
       "url": "/download/veyra-linux-amd64"
     },
     "arm64": {

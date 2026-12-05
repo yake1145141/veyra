@@ -9,7 +9,9 @@ Windows / Linux / Android 三端互通。
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-lightgrey)
 ![Release](https://img.shields.io/badge/release-v1.0.0-brightgreen)
 
-**官网**：<https://veyra.axzt.top> ｜ **下载**：[Windows 安装包](https://veyra.axzt.top/download/Veyra_1.0.0_x64-setup.exe) · [Android APK](https://veyra.axzt.top/download/veyra-android-1.0.0.apk) · [Linux 二进制](https://veyra.axzt.top/download/veyra-linux-amd64)
+**官网**：<https://veyra.axzt.top>
+**下载**：[GitHub Releases](https://github.com/yake1145141/veyra/releases/latest) · [官网下载页](https://veyra.axzt.top/download.html)
+**安装包**：[Windows](https://github.com/yake1145141/veyra/releases/latest/download/Veyra_1.0.0_x64-setup.exe) · [Android](https://github.com/yake1145141/veyra/releases/latest/download/veyra-android-1.0.0.apk) · [Linux](https://github.com/yake1145141/veyra/releases/latest/download/veyra-linux-amd64)
 
 ---
 
