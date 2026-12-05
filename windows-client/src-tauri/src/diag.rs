@@ -528,3 +528,37 @@ pub fn reveal_in_explorer(path: &std::path::Path) {
         .arg(format!("/select,{}", path.display()))
         .spawn();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 诊断报告必须真的写进文件，且内容与传入的正文一致。
+    ///
+    /// 这个功能只从按钮/托盘菜单触发，不写测试的话，
+    /// 路径或写盘逻辑坏了也不会有任何提示——用户点了没反应最难查。
+    #[test]
+    fn 诊断报告会落盘且内容一致() {
+        let body = "Veyra 诊断报告\n测试内容 12345\n";
+        let path = save_report(body);
+        assert!(path.exists(), "报告文件必须存在: {}", path.display());
+
+        let got = std::fs::read_to_string(&path).expect("应能读回");
+        assert_eq!(got, body, "写进去的内容必须与正文一致");
+
+        // 文件名应带 diag- 前缀与 .txt 后缀
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.starts_with("diag-"), "文件名前缀不对: {name}");
+        assert!(name.ends_with(".txt"), "文件名后缀不对: {name}");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 空正文也要能写（不能 panic 或产生空路径）
+    #[test]
+    fn 空报告也能写() {
+        let path = save_report("");
+        assert!(path.exists());
+        let _ = std::fs::remove_file(&path);
+    }
+}

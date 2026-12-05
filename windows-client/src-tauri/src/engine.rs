@@ -1041,14 +1041,19 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                         }
                         if let Some(e) = err {
                             log_line(&format!("[{}] 服务端错误: {e}", cfg.net));
+                            // 有些错误重试一万次也不会好。之前只判了「移出」，
+                            // 结果密码错误的设备每 2 秒重试一次，把服务端的
+                            // 拒绝计数刷到上万，还占着网络槽位。
+                            // 这类致命错误必须停止重试并退出，让用户去改密码。
+let fatal = is_fatal_server_error(&e);
                             if let Ok(mut g) = snap.lock() {
                                 g.err = Some(e.clone());
-                                if e.contains("移出") {
+                                if fatal {
                                     g.running = false;
-                                    g.note = "已被房主移出网络".into();
+                                    g.note = fatal_hint(&e);
                                 }
                             }
-                            if e.contains("移出") {
+                            if fatal {
                                 return;
                             }
                         }
@@ -1236,6 +1241,39 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
     }
 }
 
+/// 判断服务端错误是否属于「重试也不会好」的致命错误。
+///
+/// 这类错误必须停止重试并退出，否则会：
+///   * 每 2 秒刷一次拒绝日志，把服务端的拒绝计数刷到上万
+///   * 一直占着网络槽位，让房主看到幽灵成员
+///
+/// 判据是错误文本（服务端下发的 err 字段），因此这里集中处理，
+/// 避免每处调用各写一遍 contains 而漏掉某个分支。
+fn is_fatal_server_error(e: &str) -> bool {
+    e.contains("移出")
+        || e.contains("踢出")
+        || e.contains("密码错误")
+        || e.contains("网络不存在")
+        || e.contains("upgrade_required")
+        || e.contains("版本")
+        || e.contains("server_outdated")
+}
+
+/// 致命错误对应的界面提示。
+fn fatal_hint(e: &str) -> String {
+    if e.contains("移出") || e.contains("踢出") {
+        "已被房主移出网络".to_string()
+    } else if e.contains("密码错误") {
+        "网络密码错误，已停止重试".to_string()
+    } else if e.contains("网络不存在") {
+        "网络不存在，已停止重试".to_string()
+    } else if e.contains("版本") || e.contains("upgrade_required") || e.contains("server_outdated") {
+        "客户端与服务端协议版本不匹配，已停止重试".to_string()
+    } else {
+        format!("无法连接：{e}")
+    }
+}
+
 fn sync_peers(peers: &mut HashMap<u32, Peer>, list: &[PeerInfo]) {
     let mut seen = Vec::new();
     for pi in list {
@@ -1270,4 +1308,51 @@ fn sync_peers(peers: &mut HashMap<u32, Peer>, list: &[PeerInfo]) {
         e.locals = pi.locals.iter().filter_map(|x| x.parse::<SocketAddr>().ok()).collect();
     }
     peers.retain(|k, _| seen.contains(k));
+}
+
+#[cfg(test)]
+mod fatal_tests {
+    use super::*;
+
+    /// 密码错误、被移出、协议不匹配这些必须判定为致命：
+    /// 重试一万次也不会变好，只会刷爆服务端拒绝计数。
+    #[test]
+    fn 致命错误必须识别出来() {
+        let cases = [
+            "网络密码错误",
+            "已被房主移出网络",
+            "网络不存在",
+            "客户端版本过旧，请升级到 1.0.0 或更高版本",
+            "upgrade_required",
+            "server_outdated",
+        ];
+        for c in cases {
+            assert!(is_fatal_server_error(c), "应判为致命: {c}");
+        }
+    }
+
+    /// 临时性错误不能被当成致命，否则网络抖动一次就永久断开。
+    #[test]
+    fn 临时错误不应判为致命() {
+        let cases = [
+            "服务端繁忙，请稍后重试",
+            "网络已满",
+            "", 
+            "注册频率超限",
+        ];
+        for c in cases {
+            assert!(!is_fatal_server_error(c), "不应判为致命: {c}");
+        }
+    }
+
+    /// 提示文案要能区分原因，用户才知道该改密码还是该升级。
+    #[test]
+    fn 致命错误提示可区分原因() {
+        assert!(fatal_hint("网络密码错误").contains("密码"));
+        assert!(fatal_hint("已被房主移出网络").contains("移出"));
+        assert!(fatal_hint("网络不存在").contains("不存在"));
+        assert!(fatal_hint("upgrade_required").contains("版本"));
+        // 未归类的致命错误也要给出可读文案，不能是空串
+        assert!(!fatal_hint("未知错误").is_empty());
+    }
 }

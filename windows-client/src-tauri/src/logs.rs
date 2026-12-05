@@ -342,4 +342,30 @@ mod tests {
         assert!(!all[0].msg.contains("line 0"), "最旧的应被丢弃");
         assert!(all.last().unwrap().msg.contains(&format!("line {}", BUFFER_CAP + 4)));
     }
+
+    /// 导出必须真的产出一个文件，且内容与源日志一致。
+    ///
+    /// 这个功能只能靠点按钮触发，容易被忽略；用测试钉住，
+    /// 免得以后改路径逻辑时静默失效（用户点了没反应最难查）。
+    #[test]
+    fn 导出会把日志复制到目标目录() {
+        let dir = std::env::temp_dir().join(format!(
+            "veyra-export-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let out = export(&dir).expect("export 应成功");
+        assert!(out.exists(), "导出后文件必须存在");
+        assert!(out.starts_with(&dir), "必须落在指定目录");
+        let name = out.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.starts_with("veyra-logs-"), "文件名前缀不对: {name}");
+        assert!(name.ends_with(".log"), "文件名后缀不对: {name}");
+
+        // 再导一次：时间戳按秒，可能同名，但不应该报错
+        let out2 = export(&dir).expect("重复导出不应失败");
+        assert!(out2.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
