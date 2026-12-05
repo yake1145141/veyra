@@ -134,38 +134,49 @@ jobs:
 
   # ---------------------------------------------------------------- Windows 构建（x64 + x86）
   build-windows:
-    name: 构建 Windows ${{ matrix.arch }}
+    name: Build Windows x64 (Tauri)
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-pc-windows-msvc
-            arch: x64
-          - target: i686-pc-windows-msvc
-            arch: x86
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-${{ matrix.arch }}
+          key: windows-tauri
 
-      - name: 构建
-        run: cargo build --release --target ${{ matrix.target }} -p veyra-win
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: windows-client/package-lock.json
 
-      - name: 打包（含 Wintun 驱动）
+      - name: Install frontend deps
+        working-directory: windows-client
+        run: npm ci
+
+      - name: Type-check frontend
+        working-directory: windows-client
+        run: npx vue-tsc --noEmit
+
+      - name: Build installer
+        working-directory: windows-client
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+
+      - name: Collect artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/veyra-win.exe" "dist/veyra-win-${{ matrix.arch }}.exe"
+           = windows-client/src-tauri/target/x86_64-pc-windows-msvc/release
+          Copy-Item /bundle/nsis/*.exe dist/Veyra-setup-x64.exe
+          Copy-Item /veyra-desktop.exe dist/veyra-win-x64.exe
+          Copy-Item /wintun.dll dist/wintun.dll
+          Copy-Item /WebView2Loader.dll dist/WebView2Loader.dll
+          Get-ChildItem dist | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
-          name: veyra-windows-${{ matrix.arch }}
-          path: dist/veyra-win-${{ matrix.arch }}.exe
+          name: veyra-windows-x64
+          path: dist/*
           if-no-files-found: error
 
   # ---------------------------------------------------------------- Android 构建
