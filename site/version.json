@@ -12,14 +12,14 @@
       "sha256": "867d20bffa06d0e0e19c9874bb652c49122b09888d59f0d262eba373d96daa33",
       "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
       "installer": {
-        "size": 2172383,
-        "sha256": "ba4cc214d4b1a0d1f25f319935f9a0647c52a8df6b54a4f346ed1c6d0ac95e79",
+        "size": 2172150,
+        "sha256": "95e94316eadf03e9042e934776f7be30cd98c115515defa3be7226c9b47ba98d",
         "url": "/download/Veyra_1.0.0_x64-setup.exe",
         "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时（Win11 自带，Win10 多数已随 Edge 安装）"
       },
       "portable": {
         "size": 6056960,
-        "sha256": "1148e019839dc74852c503c06197e432a5b293b556fdf7c1025a9b28d8039f9b",
+        "sha256": "f02982d2321a264077c09b1c541b6e33ab0999aaf8e72238f6ffb304cbac072e",
         "url": "/download/veyra-win-x64.exe",
         "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放在同一目录"
       }

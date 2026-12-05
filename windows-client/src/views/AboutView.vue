@@ -129,7 +129,7 @@ const v = computed(() => store.version);
       <div class="links">
         <span class="linknote">
           <Globe :size="12" />
-          客户端不内置任何服务器地址，也不内置更新站点
+          服务器地址可在设置里随时修改；更新站点需自行配置
         </span>
         <span class="linknote">
           <Code2 :size="12" />
