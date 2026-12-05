@@ -1,0 +1,29 @@
+{
+  "name": "veyra-desktop-ui",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Veyra desktop client UI (Tauri 2 + Vue 3)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "build:only": "vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build --target x86_64-pc-windows-gnu"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.87.0",
+    "@tauri-apps/api": "^2.1.1",
+    "pinia": "^2.3.0",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vue-tsc": "^2.1.10"
+  }
+}

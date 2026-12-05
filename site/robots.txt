@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /download/
+Disallow: /install.sh
+Disallow: /uninstall.sh
+Disallow: /check.py
+
+Sitemap: https://veyra.axzt.top/sitemap.xml

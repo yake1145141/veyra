@@ -1,0 +1,27 @@
+[package]
+name = "veyra-core"
+version = "1.0.0"
+edition = "2021"
+description = "Veyra shared core: password KDF, device identity, join authentication, replay protection"
+license = "MIT"
+
+[lib]
+name = "veyra_core"
+path = "src/lib.rs"
+
+[dependencies]
+argon2 = "0.5"
+hkdf = "0.12"
+sha2 = "0.10"
+hmac = "0.12"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rand = "0.8"
+zeroize = { version = "1", features = ["derive"] }
+subtle = "2"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+thiserror = "1"
+
+[dev-dependencies]
+serde_json = "1"

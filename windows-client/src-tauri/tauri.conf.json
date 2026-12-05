@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Veyra",
+  "version": "1.0.0",
+  "identifier": "top.axzt.veyra",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Veyra",
+        "width": 1160,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
+        "decorations": false,
+        "transparent": false,
+        "resizable": true,
+        "shadow": true,
+        "dragDropEnabled": false,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "wintun/wintun.dll": "wintun.dll",
+      "WebView2Loader.dll": "WebView2Loader.dll"
+    },
+    "shortDescription": "Veyra 虚拟局域网客户端",
+    "longDescription": "Veyra 是一个可自托管的虚拟局域网工具，支持 P2P 打洞直连、中继回落与端到端加密。",
+    "publisher": "Veyra",
+    "copyright": "MIT License",
+    "category": "Utility",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

@@ -1,0 +1,56 @@
+[Unit]
+Description=Veyra Linux 客户端（加入虚拟局域网）
+Documentation=https://github.com/veyra/veyra
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 创建 TUN/TAP 与配置路由需要 CAP_NET_ADMIN。
+# 用 AmbientCapabilities 授予单项能力，比直接 User=root 好得多：
+# 即使客户端被攻破，攻击者也拿不到完整的 root。
+User=veyra
+Group=veyra
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+
+# 参数说明：
+#   join            加入网络
+#   <network>       网络名（按需修改）
+#   --password      密码；不建议写在这里，改用 EnvironmentFile（见下）
+#   --supernode     服务器地址，可换成自建服务器
+#   --tap           虚拟网卡名
+#
+# 推荐做法：把密码放进 /etc/veyra/client.env（chmod 600），
+# 用 EnvironmentFile 读入，然后 ExecStart 里用 ${VEYRA_PASSWORD}。
+EnvironmentFile=-/etc/veyra/client.env
+ExecStart=/usr/local/bin/veyra join ${VEYRA_NETWORK} \
+    --password ${VEYRA_PASSWORD} \
+    --supernode ${VEYRA_SERVER} \
+    --tap veyra0 \
+    --foreground
+
+Restart=always
+RestartSec=5
+
+# ---------------------------------------------------------------- 权限最小化
+# 注意：这里不能开 ProtectSystem=strict 与 PrivateDevices，
+# 因为客户端需要访问 /dev/net/tun 并修改路由表。
+NoNewPrivileges=false
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+LockPersonality=true
+# 需要 AF_NETLINK 来配置路由
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+LimitNOFILE=65535
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=veyra-client
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,47 @@
+[Unit]
+Description=Veyra 服务端（兼容旧名，等价于 veyra-server.service）
+Documentation=https://github.com/veyra/veyra
+# 0.7.x 时期的服务名是 veyra-supernode。为了让老用户升级后不用改
+# systemctl 命令，这里保留一个同义 unit，但实际逻辑统一走 veyra-server。
+#
+# 注意：不要同时 enable 这两个 unit，否则会抢同一个 UDP 端口。
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=veyra
+Group=veyra
+ExecStart=/usr/local/bin/veyra-server supernode --config /etc/veyra/server.toml
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+StartLimitIntervalSec=0
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/veyra /run
+
+LimitNOFILE=65535
+MemoryMax=1G
+CPUQuota=200%
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=veyra-server
+
+[Install]
+WantedBy=multi-user.target

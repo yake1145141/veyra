@@ -1,0 +1,46 @@
+[package]
+name = "veyra"
+version = "1.0.0"
+edition = "2021"
+description = "Veyra supernode and Linux client: self-hosted virtual LAN"
+license = "MIT"
+
+[[bin]]
+name = "veyra"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+rand = "0.8"
+sha2 = "0.10"
+chacha20poly1305 = "0.10"
+veyra-core = { path = "core" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[workspace]
+members = ["core"]
+# 独立 crate，不并入桌面工作区：
+#   * android/core —— 用 NDK 工具链交叉编译
+#   * windows-client/src-tauri —— Tauri 应用，需要先构建前端产物；
+#     并入工作区会让 `cargo check` 在没有 dist/ 时失败
+#   * windows-client-legacy —— 已弃用的 Win32 客户端，仅作迁移参考
+exclude = [
+    "android/core",
+    "windows-client/src-tauri",
+    "windows-client-legacy",
+]
+
+# profile 必须声明在工作区根，写在成员 crate 里会被忽略
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

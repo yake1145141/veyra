@@ -1,0 +1,58 @@
+[package]
+name = "veyra-desktop"
+version = "1.0.0"
+edition = "2021"
+description = "Veyra desktop client (Tauri 2 + Vue 3)"
+license = "MIT"
+
+[[bin]]
+name = "veyra-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Tauri 2：托盘、单实例、窗口自绘需要这些 feature
+tauri = { version = "2", features = [
+  "tray-icon",
+  "image-ico",
+  "image-png",
+] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+hex = "0.4"
+log = "0.4"
+rand = "0.8"
+chacha20poly1305 = "0.10"
+sha2 = "0.10"
+
+# 共享核心：密钥派生、设备身份、前向保密、服务端身份
+veyra-core = { path = "../../core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Shell",
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_Globalization",
+  "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,172 @@
+/* ============================================================================
+   Veyra 设计令牌
+   ----------------------------------------------------------------------------
+   所有颜色、圆角、间距、动效都从这一处派生。组件里不允许出现硬编码色值，
+   否则深浅色切换与后续调整一定会漏。
+
+   配色取向：中性偏冷灰蓝，单一强调色（蓝）。不用彩虹渐变、不用粉紫。
+   ========================================================================== */
+
+:root {
+  /* ---------- 字体 ---------- */
+  /* 优先 Windows 11 的 Segoe UI Variable，回落 Segoe UI，中文回落雅黑。
+     全部是本机系统字体，没有任何外链。 */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI",
+    "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace,
+    monospace;
+
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --fs-24: 24px;
+  --fs-32: 32px;
+
+  --lh-tight: 1.25;
+  --lh-normal: 1.5;
+
+  /* ---------- 间距（4 的倍数） ---------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+
+  /* ---------- 圆角 ---------- */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --r-full: 999px;
+
+  /* ---------- 动效 ---------- */
+  --dur-fast: 130ms;
+  --dur: 190ms;
+  --dur-slow: 300ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* ---------- 层级 ---------- */
+  --z-sidebar: 10;
+  --z-titlebar: 20;
+  --z-modal: 100;
+  --z-toast: 200;
+
+  /* ---------- 布局尺寸 ---------- */
+  --titlebar-h: 40px;
+  --sidebar-w: 220px;
+  --sidebar-w-narrow: 64px;
+}
+
+/* ============================ 深色（默认） ============================ */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0d0f14;
+  /* 侧边栏比主背景略深，形成层次而不是靠边框 */
+  --bg-sidebar: #0a0c10;
+  --bg-elev: #14171f;
+  --surface: #171b24;
+  --surface-2: #1c212b;
+  --surface-hover: #1f2530;
+  --surface-active: #242b38;
+
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.13);
+
+  --text: #e9edf4;
+  --text-dim: #8d98aa;
+  --text-faint: #5b6473;
+
+  --accent: #4c8dff;
+  --accent-hover: #649bff;
+  --accent-press: #3d7bea;
+  --accent-soft: rgba(76, 141, 255, 0.14);
+  --accent-softer: rgba(76, 141, 255, 0.07);
+  --accent-text: #9dc0ff;
+
+  --success: #35c67c;
+  --success-soft: rgba(53, 198, 124, 0.14);
+  --warning: #e2a63d;
+  --warning-soft: rgba(226, 166, 61, 0.14);
+  --danger: #ec6161;
+  --danger-soft: rgba(236, 97, 97, 0.14);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.55);
+
+  /* 顶栏与侧栏的轻微渐隐，避免纯色平板感 */
+  --bg-sheen: radial-gradient(
+    1200px 420px at 18% -12%,
+    rgba(76, 141, 255, 0.07),
+    transparent 62%
+  );
+}
+
+/* ============================ 浅色 ============================ */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f2f4f8;
+  --bg-sidebar: #eceff4;
+  --bg-elev: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f7f9fc;
+  --surface-hover: #eef2f8;
+  --surface-active: #e5ebf4;
+
+  --border: rgba(17, 24, 39, 0.08);
+  --border-strong: rgba(17, 24, 39, 0.14);
+
+  --text: #10161f;
+  --text-dim: #5a6474;
+  --text-faint: #8a94a4;
+
+  --accent: #2f6fed;
+  --accent-hover: #4680f2;
+  --accent-press: #2560d8;
+  --accent-soft: rgba(47, 111, 237, 0.1);
+  --accent-softer: rgba(47, 111, 237, 0.05);
+  --accent-text: #2258c9;
+
+  --success: #17945b;
+  --success-soft: rgba(23, 148, 91, 0.1);
+  --warning: #b47a15;
+  --warning-soft: rgba(180, 122, 21, 0.1);
+  --danger: #cf4141;
+  --danger-soft: rgba(207, 65, 65, 0.1);
+
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --shadow-md: 0 4px 14px rgba(16, 24, 40, 0.08);
+  --shadow-lg: 0 18px 50px rgba(16, 24, 40, 0.14);
+
+  --bg-sheen: radial-gradient(
+    1200px 420px at 18% -12%,
+    rgba(47, 111, 237, 0.06),
+    transparent 62%
+  );
+}
+
+/* 用户或系统要求减少动态效果时，把动效时长压到 0。
+   CSS 侧统一处理，比在每个组件里写判断可靠得多。 */
+[data-reduced-motion="true"] {
+  --dur-fast: 0ms;
+  --dur: 0ms;
+  --dur-slow: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
+  }
+}

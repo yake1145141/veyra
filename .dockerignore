@@ -1,0 +1,55 @@
+# Docker 构建上下文排除规则
+#
+# 目的：让构建上下文尽量小，同时**绝不能**把密钥、状态或构建产物打进镜像。
+
+# ---------------------------------------------------------------- 构建产物
+target/
+**/target/
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/local.properties
+dist/
+*.apk
+*.aab
+*.exe
+*.pdb
+*.dSYM/
+
+# ---------------------------------------------------------------- 版本控制与 CI
+.git/
+.gitignore
+.github/
+
+# ---------------------------------------------------------------- 密钥与本地状态
+# 这些绝不该进入镜像
+deploy/certs/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+data/
+*.sock
+device.json
+identity.bin
+server.toml
+client.env
+.env
+
+# ---------------------------------------------------------------- 文档与站点
+# 镜像里不需要文档与静态站点
+docs/
+site/
+*.md
+!THIRD_PARTY_LICENSES.md
+
+# ---------------------------------------------------------------- 开发辅助
+node_modules/
+tests/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veyra 使用文档 v1.0.0 —— 命令行、自动更新、多架构、排障</title>
+<meta name="description" content="Veyra 使用文档：Windows 图形界面操作、Linux 命令行（join/status/ping/kick/unban/upgrade）、自动更新、多架构安装、多网络并存、设备码与虚拟 IP、常见故障排查。">
+<meta name="keywords" content="Veyra教程,Veyra使用文档,虚拟局域网怎么用,组网命令,veyra join,veyra status">
+<link rel="canonical" href="https://veyra.axzt.top/docs.html">
+<meta name="robots" content="index,follow">
+<link rel="icon" href="veyra.ico" sizes="any">
+<link rel="stylesheet" href="style.css">
+<meta property="og:title" content="Veyra 使用文档">
+<meta property="og:description" content="Windows 图形界面与 Linux 命令行完整说明。">
+<meta property="og:url" content="https://veyra.axzt.top/docs.html">
+<script type="application/ld+json">
+{
+  "@context":"https://schema.org",
+  "@type":"TechArticle",
+  "headline":"Veyra 使用文档",
+  "about":"Veyra 虚拟局域网工具的使用方法",
+  "inLanguage":"zh-CN",
+  "url":"https://veyra.axzt.top/docs.html"
+}
+</script>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="veyra.png" alt="Veyra" width="32" height="32"><span>Veyra</span></a>
+    <nav>
+      <a href="index.html">首页</a>
+      <a href="download.html">下载</a>
+      <a href="docs.html">使用文档</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section>
+    <h1>使用文档</h1>
+
+    <h2>Windows 图形界面</h2>
+    <ol class="steps">
+      <li>填<strong>网络名</strong>与<strong>密码</strong> → 点「创建 / 加入网络」。第一个加入的人自动成为房主。</li>
+      <li>列表显示每台设备的<strong>虚拟 IP、名字、设备码、延迟、链路（直连/中继）、身份</strong>。</li>
+      <li>在某一行上<strong>右键</strong>：复制 IP / 测延迟 / 踢出网络（仅房主）。</li>
+      <li>左上角可<strong>改名</strong>；关闭窗口保存状态，下次启动自动重连；最小化进托盘。</li>
+    </ol>
+
+    <h2>Linux 命令行</h2>
+    <pre><code>veyra                                      # 显示帮助
+veyra join --password 密码 网络名           # 创建或加入（自动后台运行）
+veyra status                               # 我的虚拟IP/是否房主 + 对端表
+veyra peers  [--net 网络名]                # 只列对端
+veyra ping 100.64.2.3 [--net 网络名]       # 测某台设备延迟
+veyra rename 新名字 [--net 网络名]          # 改自己的显示名
+veyra kick  VY-XXXX-XXXX [--net 网络名]    # 房主踢人
+veyra unban VY-XXXX-XXXX [--net 网络名]    # 房主解封
+veyra leave [网络名]                       # 退出（不带参数=全部）
+veyra cleanup                              # 清理残留网卡/socket
+veyra device                               # 查看本机设备码
+veyra upgrade [--check]                    # 检查并升级到最新版本</code></pre>
+
+    <h2>多网络并存</h2>
+    <p>一台机器可以同时加入多个网络，每个网络拥有<strong>独立网段</strong>（如 100.64.1.x、100.64.2.x）和独立虚拟网卡（<code>veyra0</code>、<code>veyra1</code>…），互不冲突。同时有多个网络时，操作类命令需加 <code>--net</code> 指定。</p>
+
+    <h2>Android 客户端</h2>
+    <p>Android 端使用系统 <code>VpnService</code>（原生界面），与桌面端共用同一套协议与加密，同一个网络名+密码即可互通。</p>
+    <ol class="steps">
+      <li>安装 <code>Veyra-android-1.0.0.apk</code>（Android 7.0 及以上）。</li>
+      <li>打开后填写<strong>网络名</strong>和<strong>网络密码</strong>，点「连接」。</li>
+      <li>系统弹出「VPN 连接请求」时选择<strong>允许</strong>（这是 Android 建立虚拟网卡的必要授权）。</li>
+      <li>状态栏显示「已连接 · 100.64.x.x」后即可访问同网络内的设备。</li>
+    </ol>
+    <p>列表按网络分组显示成员：长按成员可<strong>复制 IP</strong>、<strong>测延迟</strong>；房主还能<strong>踢出并拉黑</strong>，黑名单条目长按可解除。</p>
+    <p class="note">当前 Android 版本支持 IPv4、UDP 直连与中继；TCP 通道回退暂未在移动端实现。</p>
+    <h2>自动更新</h2>
+    <p>客户端会自己检查新版本，无需手动找安装包。</p>
+    <table>
+      <thead><tr><th>平台</th><th>怎么升级</th></tr></thead>
+      <tbody>
+        <tr><td>Windows</td><td>右键托盘图标 →「检查更新」→ 确认后自动下载并安装（装完自动打开新版本）</td></tr>
+        <tr><td>Linux</td><td><code>sudo veyra upgrade</code>，自动下载 → 校验 sha256 → 原子替换，旧版本保留为 <code>veyra.old</code></td></tr>
+      </tbody>
+    </table>
+    <pre><code>veyra upgrade --check      # 只检查，不安装
+veyra upgrade               # 检查并升级
+veyra --version             # 查看当前版本</code></pre>
+    <p class="note">Linux 客户端入网后也会每天自动检查一次，有新版本时 <code>veyra status</code> 会显示提示。</p>
+
+    <h2>多架构安装</h2>
+    <p>Linux 端由 <code>uname -m</code> 自动选择架构。<strong>当前仅提供源码构建</strong>，预编译包需在 Linux 环境或 CI 上产出（详见仓库 <code>docs/zh-CN/BUILD.md</code>）：</p>
+    <table>
+      <thead><tr><th>uname -m</th><th>目标产物</th><th>典型设备</th></tr></thead>
+      <tbody>
+        <tr><td><code>x86_64</code> / <code>amd64</code></td><td><code>veyra-linux-amd64</code></td><td>绝大多数服务器与 PC</td></tr>
+        <tr><td><code>aarch64</code> / <code>arm64</code></td><td><code>veyra-linux-arm64</code></td><td>树莓派 4/5、ARM 云主机</td></tr>
+      </tbody>
+    </table>
+    <p><code>i386</code> / <code>armv7</code> 目标未在 CI 中验证，因此<strong>不宣称支持</strong>。从源码构建：</p>
+    <pre><code>git clone https://github.com/veyra/veyra &amp;&amp; cd veyra
+cargo build --release -p veyra
+sudo install -m 755 target/release/veyra /usr/local/bin/veyra
+veyra --version</code></pre>
+
+    <h2>排障自检</h2>
+    <pre><code>curl -fsSL https://veyra.axzt.top/check.py | python3</code></pre>
+    <p>一次测出 UDP / TCP 通道是否可用，并打印本机 iptables / nftables / ufw 规则，用来区分「密码错」「网络不通」「被防火墙拦」三类问题。</p>
+
+    <h2>设备码与虚拟 IP</h2>
+    <p>首次运行生成设备码（形如 <code>VY-WZPJ-68R3</code>），并与每个网络中的虚拟 IP 长期绑定。重装系统会重新生成；卸载时设置 <code>VEYRA_KEEP_CONFIG=1</code> 可保留。</p>
+
+    <h2>链路：直连与中继</h2>
+    <table>
+      <thead><tr><th>链路</th><th>说明</th><th>延迟</th></tr></thead>
+      <tbody>
+        <tr><td>直连</td><td>优先尝试局域网地址，其次公网 NAT 打洞；数据点对点</td><td>最低</td></tr>
+        <tr><td>中继</td><td>打洞失败时经服务器转发，限速 20 Mbps</td><td>取决于到服务器的距离</td></tr>
+        <tr><td>TCP 通道</td><td>连 UDP 回包都收不到（云主机/严格防火墙）时，整条通道自动切到 TCP</td><td>同上，略高</td></tr>
+      </tbody>
+    </table>
+
+    <h2>常见问题与排障</h2>
+    <details open>
+      <summary>提示「网络密码错误」</summary>
+      <p>网络名或密码不一致（区分大小写）。请向房主确认，或用 <code>veyra status</code> 核对网络名。</p>
+    </details>
+    <details>
+      <summary>提示「TUNSETIFF 失败 / Device or resource busy」</summary>
+      <p>虚拟网卡被旧实例占用。新版会自动换名；也可执行 <code>veyra cleanup</code> 清理残留。</p>
+    </details>
+    <details>
+      <summary>对端显示空白名字</summary>
+      <p>对方未设置显示名。新版会自动使用主机名；也可用 <code>veyra rename</code> 指定。</p>
+    </details>
+    <details>
+      <summary>一直显示中继</summary>
+      <p>双方 NAT 类型较严格（对称型）时打洞会失败，此时走中继属正常。同一局域网内应显示直连。</p>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><a href="index.html">返回首页</a> · <a href="download.html">下载</a></p>
+    <p class="muted">Veyra · 自建虚拟局域网 · MIT 开源</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,64 @@
+{
+	# 管理接口只绑本机（防火墙也应禁止外部访问），便于热重载
+	admin localhost:2019
+	auto_https disable_redirects
+	# 改成你自己的邮箱，Let's Encrypt 会用它发送证书到期提醒
+	email you@example.com
+}
+
+# ============================================================================
+# 官网 + 安装包下载
+#
+# 把 veyra.example.com 换成你自己的域名。
+#
+# 证书有两种方式，任选其一：
+#
+#   1) 让 Caddy 自动申请（推荐，需要 80/443 可从公网访问）
+#      删除下面的 tls 行即可，Caddy 会自动向 Let's Encrypt 申请并续期。
+#
+#   2) 使用已有的证书文件
+#      保留 tls 行，把路径改成你的证书。**不要把私钥提交到仓库。**
+#      建议放在 /etc/caddy/certs/ 并设 chmod 600，由 root 拥有。
+# ============================================================================
+veyra.example.com {
+	root * /srv/veyra/www
+	encode zstd gzip
+
+	# 方式二：使用已有证书（方式一则删掉这一行）
+	# tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# 不要泄露服务器版本
+		-Server
+	}
+
+	# 静态资源：长缓存
+	@static path /download/* /style.css /veyra.png /veyra.ico
+	header @static Cache-Control "public, max-age=604800"
+
+	# 页面与版本元数据：不缓存，保证发布后立刻生效
+	@pages path / /index.html /download.html /docs.html /version.json
+	header @pages Cache-Control "no-cache"
+
+	try_files {path} {path}.html {path}/index.html /index.html
+	file_server
+}
+
+# ============================================================================
+# IP 直连 / 未知域名
+#
+# ⚠️ 反向代理只能代理 HTTP（官网、下载页）。
+#    组网端口 7777/udp 必须直接暴露，不能用 Caddy/Nginx 代理。
+# ============================================================================
+:80 {
+	@domain host veyra.example.com
+	redir @domain https://veyra.example.com{uri} permanent
+
+	root * /srv/veyra/www
+	encode gzip
+	try_files {path} {path}.html {path}/index.html /index.html
+	file_server
+}

@@ -1,0 +1,79 @@
+# Veyra 服务端 Docker Compose 部署
+#
+# 用法：
+#   1. cp veyra-server.example.toml config/server.toml   然后按需修改
+#   2. docker compose up -d
+#   3. docker compose logs -f
+#
+# 重要：UDP 必须放通。云厂商安全组里要单独放通 7777/udp，
+# 只放 TCP 会导致客户端能注册但打洞全部失败。
+
+services:
+  veyra-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: veyra/server:1.0.0
+    container_name: veyra-server
+    restart: unless-stopped
+
+    ports:
+      # 主监听：UDP 承载信令与数据转发
+      - "7777:7777/udp"
+      # TCP 回退：某些网络封 UDP 时用得上。
+      # 不需要就注释掉这一行，并在配置里设 tcp_fallback = false
+      - "7777:7777/tcp"
+      # 指标接口默认只绑容器内 127.0.0.1，这里也映射到宿主机本机，
+      # 不暴露公网。需要远程采集时改成 "9177:9177" 并同步修改
+      # 配置里的 metrics_bind，同时用防火墙限制来源 IP。
+      - "127.0.0.1:9177:9177"
+
+    volumes:
+      # 配置文件只读挂载，容器内不修改
+      - ./config:/etc/veyra:ro
+      # 状态目录：网络、设备公钥、虚拟 IP 绑定、黑名单。
+      # 必须持久化，否则重启后所有设备都要重新授权。
+      - ./data:/var/lib/veyra
+
+    environment:
+      TZ: Asia/Shanghai
+
+    # 容器内进程以 veyra（uid 10001）运行，见 Dockerfile
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      # 根文件系统只读，只给必要目录写权限。
+      # /tmp 供临时文件。
+      - /tmp:size=16m,mode=1777
+      # /run 必须可写：管理接口 socket 默认在 /run/veyra-admin.sock。
+      # 少了这一条，服务端会因绑定失败而**静默失去管理能力**。
+      - /run:size=1m,mode=0755
+    cap_drop:
+      - ALL
+
+    # 健康检查：二进制可执行即说明镜像完整。
+    # 不用探测 7777 端口——那只能证明监听存在，不能证明服务在工作，
+    # 而且 UDP 端口本来也无法用 TCP 探测。
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/veyra", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    logging:
+      driver: json-file
+      options:
+        # 限制日志占用，避免长期运行把磁盘写满
+        max-size: "20m"
+        max-file: "5"
+
+    # 资源限制：防止异常流量把宿主机拖垮
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 512M
+        reservations:
+          memory: 64M

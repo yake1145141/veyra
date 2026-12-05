@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veyra —— 自建虚拟局域网 | 私有虚拟局域网，Windows / Linux 互通</title>
+<meta name="description" content="Veyra 是一款自建虚拟局域网：输入网络名和密码即可把多台电脑组成私有虚拟局域网，支持 Windows 与 Linux 互通、P2P 打洞直连、中继兜底、虚拟 IP 固定绑定设备码，房主可管理成员。官方统一服务器，客户端内置无需配置。">
+<meta name="keywords" content="Veyra,虚拟局域网,组网软件,SD-WAN,内网穿透,P2P打洞,自建服务器,局域网联机,虚拟IP,Windows组网,Linux组网">
+<meta name="author" content="Veyra">
+<link rel="canonical" href="https://veyra.axzt.top/">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta name="theme-color" content="#1e88e5">
+<link rel="icon" href="veyra.ico" sizes="any">
+<link rel="apple-touch-icon" href="veyra.png">
+<link rel="stylesheet" href="style.css">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Veyra">
+<meta property="og:title" content="Veyra —— 自建虚拟局域网">
+<meta property="og:description" content="网络名 + 密码就能组网：Windows 与 Linux 互通，P2P 打洞直连，中继兜底，虚拟 IP 与设备码绑定。">
+<meta property="og:url" content="https://veyra.axzt.top/">
+<meta property="og:image" content="https://veyra.axzt.top/veyra.png">
+<meta property="og:locale" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Veyra —— 自建虚拟局域网">
+<meta name="twitter:description" content="网络名 + 密码组网，Windows/Linux 互通，打洞直连优先，中继兜底。">
+<meta name="twitter:image" content="https://veyra.axzt.top/veyra.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Veyra",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Windows 10, Windows 11, Linux",
+      "description": "自建虚拟局域网：用网络名和密码把多台电脑组成私有虚拟局域网，支持 Windows/Linux 互通、P2P 打洞直连、中继兜底。",
+      "url": "https://veyra.axzt.top/",
+      "downloadUrl": "https://veyra.axzt.top/download.html",
+      "softwareVersion": "1.0.0",
+      "inLanguage": "zh-CN",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "CNY"
+      },
+      "featureList": [
+        "网络名 + 密码组网",
+        "P2P 打洞直连，失败自动中继",
+        "虚拟 IP 与设备码长期绑定",
+        "房主可踢人/解封",
+        "同时加入多个网络",
+        "现代化桌面界面，Linux 命令行"
+      ]
+    },
+    {
+      "@type": "Organization",
+      "name": "Veyra",
+      "url": "https://veyra.axzt.top/",
+      "logo": "https://veyra.axzt.top/veyra.png"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Veyra 是什么？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Veyra 是一款自建虚拟局域网，用同一个网络名和密码即可把多台电脑组成私有虚拟局域网。多人使用相同的网络名和密码加入后，彼此的电脑就像接在同一个交换机上，可以直接用虚拟 IP 互相访问、联机游戏或远程管理。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Veyra 支持哪些系统？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Windows 10/11（现代化桌面界面，含托盘与开机自启）和主流 Linux 发行版（Ubuntu/Debian/CentOS/Rocky/Alma/Arch 等，一条命令安装，命令行操作）。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "需要公网 IP 吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "不需要。Veyra 会自动尝试 NAT 打洞建立点对点直连；打洞不可用时自动切换到中继服务器转发，中继限速 20 Mbps。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "流量会被服务器看到吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "不会。数据面使用由「网络名 + 密码」经 Argon2id + HKDF-SHA256 派生的密钥做 ChaCha20-Poly1305 端到端加密，服务器只保存 verify_key（无法还原密码、无法解密流量）。另有两层保护：会话级前向保密（X25519 临时密钥，密码事后泄露也解不开已结束的会话）与服务端身份验证（Ed25519 指纹固定，防中间人）。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "可以自己搭建服务器吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "可以，这是 1.0.0 的核心目标之一。服务端与 Linux 客户端是同一个二进制，用 veyra supernode 启动；提供 Docker 镜像、systemd 单元与一键安装脚本。客户端在「服务器设置」里填自己的地址即可，不需要重新编译。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "软件开源吗？收费吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Veyra 1.0.0 以 MIT 许可证完全开源，客户端与服务端代码都在仓库里，免费使用，可自行修改与再分发。"
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="veyra.png" alt="Veyra 图标" width="32" height="32"><span>Veyra</span></a>
+    <nav>
+      <a href="index.html">首页</a>
+      <a href="download.html">下载</a>
+      <a href="docs.html">使用文档</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <img class="logo" src="veyra.png" alt="Veyra 虚拟局域网工具图标" width="96" height="96">
+    <h1>Veyra —— 自建虚拟局域网</h1>
+    <p class="lead">输入<strong>网络名 + 密码</strong>，几台电脑就像插在同一台交换机上。<br>
+      Windows 与 Linux 互通，<strong>P2P 打洞直连优先</strong>，打不通自动走中继。</p>
+    <div class="cta">
+      <a class="btn primary" href="https://veyra.axzt.top/download/veyra-win-x64.exe" download>下载 Windows 版（v1.0.0）</a>
+      <a class="btn" href="download.html">Linux 安装方式</a>
+    </div>
+    <p class="hint">Windows 安装包 2.8 MB · 需要管理员权限 · 无控制台黑框 · 支持自动更新</p>
+  </section>
+
+  <section id="features">
+    <h2>主要功能</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>网络名 + 密码即组网</h3>
+        <p>不需要配置端口映射、不需要公网 IP。同一网络名和密码的人自动出现在彼此的设备列表里，第一个加入的人成为房主。</p>
+      </article>
+      <article class="card">
+        <h3>打洞直连优先</h3>
+        <p>先尝试局域网直连，再尝试公网 NAT 打洞，都失败才走中继。直连时数据点对点传输，不经过服务器。</p>
+      </article>
+      <article class="card">
+        <h3>虚拟 IP 固定</h3>
+        <p>每台电脑首次运行生成设备码（如 VY-WZPJ-68R3），并与虚拟 IP 长期绑定，重连后地址不变，方便写配置、建共享。</p>
+      </article>
+      <article class="card">
+        <h3>房主管理成员</h3>
+        <p>房主可以踢出任意成员，也可随时解封；被踢的设备会立即断开且无法再用同一设备码加入。</p>
+      </article>
+      <article class="card">
+        <h3>同时加入多个网络</h3>
+        <p>每个网络独立网段与虚拟 IP，互不冲突。适合同时连「家里」「公司」「游戏开黑」多个网络。</p>
+      </article>
+      <article class="card">
+        <h3>现代化桌面界面</h3>
+        <p>重新设计的桌面界面：自绘标题栏、左侧导航、深浅色主题与流畅过渡。支持开机自启、最小化到托盘、关闭保存状态、下次自动连接。</p>
+      </article>
+      <article class="card">
+        <h3>自动更新</h3>
+        <p>客户端会自己检查新版本：Windows 在托盘里点一下即可升级，Linux 执行 <code>veyra upgrade</code> 自动下载校验并替换。</p>
+      </article>
+      <article class="card">
+        <h3>全平台覆盖</h3>
+        <p>Windows x64、Android（arm64 / armv7 / x86_64）、Linux x86_64 / ARM64 均支持。服务端完全开源，可自托管。</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="quickstart">
+    <h2>三步开始</h2>
+    <ol class="steps">
+      <li><strong>安装</strong>：Windows 下载安装包；Linux 执行一条命令。</li>
+      <li><strong>创建网络</strong>：填一个网络名（例如 <code>myteam</code>）和密码，点「创建 / 加入网络」。</li>
+      <li><strong>邀请成员</strong>：把同样的网络名和密码告诉对方，他们加入后即可看到彼此虚拟 IP。</li>
+    </ol>
+    <pre><code># Linux 一键安装
+curl -fsSL https://veyra.axzt.top/install.sh | sudo bash
+
+# 加入网络（自动后台运行）
+veyra join --password 你的密码 你的网络名
+veyra status</code></pre>
+  </section>
+
+  <section id="faq">
+    <h2>常见问题</h2>
+    <details open>
+      <summary>Veyra 和其他虚拟局域网工具有什么区别？</summary>
+      <p>Veyra 的特点是<strong>完全开源且可自托管</strong>：服务端代码全部开放，你可以自己部署；客户端内置了一个默认服务器，但随时可以改成任何自建地址，填谁的服务器由你决定。数据面使用 ChaCha20-Poly1305 端到端加密，密钥由「网络名 + 密码」经 Argon2id + HKDF-SHA256 派生，服务器只保存 verify_key、看不到也解不开任何流量；设备身份用 Ed25519 签名，抓包无法重放；支持会话级前向保密与服务端指纹固定。同一套协议提供 Windows 图形界面、Android 应用和 Linux 命令行。</p>
+    </details>
+    <details>
+      <summary>需要公网 IP 或路由器设置吗？</summary>
+      <p>不需要。客户端会自动尝试打洞直连，失败时自动切换中继（默认限速 20 Mbps，由服务端配置决定）。</p>
+    </details>
+    <details>
+      <summary>可以自己搭建服务器吗？</summary>
+      <p><strong>可以，这是 1.0.0 的核心目标之一。</strong>服务端与 Linux 客户端是同一个二进制，用 <code>veyra supernode</code> 启动；提供 Docker 镜像、systemd 单元和一键安装脚本。客户端在「服务器设置」里填你自己的地址即可，不需要重新编译。详见仓库的 <code>docs/zh-CN/SERVER_DEPLOYMENT.md</code>。</p>
+    </details>
+    <details>
+      <summary>软件开源吗？收费吗？</summary>
+      <p>Veyra 1.0.0 以 <strong>MIT 许可证完全开源</strong>：客户端与服务端代码都在仓库里，免费使用，可自行修改与再分发。详见仓库的 <code>LICENSE</code> 与 <code>NOTICE</code>。</p>
+    </details>
+    <details>
+      <summary>怎么升级到新版本？</summary>
+      <p>Windows：替换 <code>veyra-win-x64.exe</code> 即可（配置与身份保存在 <code>%APPDATA%\Veyra</code>，不会丢）。<br>
+         Linux：替换二进制后重启服务，<code>sudo veyra upgrade --check</code> 可查看当前版本。<br>
+         自建服务端时，请先把服务端升到 1.0.0，再升级客户端——协议 v1 客户端会收到 <code>upgrade_required</code>。</p>
+    </details>
+    <details>
+      <summary>连不上、或者拿不到虚拟 IP 怎么办？</summary>
+      <p>先跑一次自检：<code>curl -fsSL https://veyra.axzt.top/check.py | python3</code>。
+         它会分别测试 UDP / TCP 通道并打印本机防火墙规则，直接告诉你卡在哪一步。
+         如果所在网络拦截 UDP 回包，客户端会自动切换到 TCP 通道。</p>
+    </details>
+    <details>
+      <summary>支持哪些 Linux 发行版？</summary>
+      <p>安装脚本自动适配 apt / dnf / yum / pacman，覆盖 Ubuntu、Debian、CentOS、Rocky、AlmaLinux、Fedora、Arch 等常见发行版。</p>
+    </details>
+    <details>
+      <summary>延迟高怎么办？</summary>
+      <p>延迟主要取决于到中继服务器的物理距离。同一局域网的设备会自动走直连（毫秒级）；跨网络时若双方 NAT 限制较严，只能走中继，此时延迟约为你到服务器的一次往返。</p>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Veyra · 自建虚拟局域网 · <a href="download.html">下载</a> · <a href="docs.html">文档</a></p>
+    <p class="muted">Windows 10/11 · Linux · 数据面 ChaCha20-Poly1305 加密</p>
+  </div>
+    <p class="muted"><a href="https://s.threatbook.com/report/file/7b94327f63e1bc4c2bfa769581a2d6ca688e24c0f821bc0d75095fbaf30b9b4d" target="_blank" rel="noopener">微步沙箱检测报告</a> · 安装包安全检查</p>
+</footer>
+</body>
+</html>

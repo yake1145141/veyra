@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="veyra_primary">#1E6FD9</color>
+    <color name="veyra_on_primary">#FFFFFF</color>
+    <color name="veyra_primary_dark">#154FA0</color>
+</resources>

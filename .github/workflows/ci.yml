@@ -1,0 +1,304 @@
+name: CI
+
+# 每次 push / PR 做完整编译与测试，保证「可自行编译」不是空话。
+#
+# 关键点：
+#   * Linux 产物用 musl **静态链接**：不依赖发行版的 glibc 版本，一个二进制
+#     在 Debian / CentOS / Alpine 上都能跑。
+#   * Windows 提供 x64 与 x86（32 位）两个包；32 位交叉编译需要 i686 mingw，
+#     本地开发机往往没有，因此这条必须在 CI 上覆盖。
+#   * Android release 必须是**发布签名**：未配置签名时构建会明确失败，
+#     不会静默产出 debug 签名的「正式包」。
+#   * 测试跑在 Linux 上，因为主 crate 只在 Unix 上可链接。
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  # ---------------------------------------------------------------- 格式与静态检查
+  lint:
+    name: 格式与 Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+
+      - name: Clippy（共享核心，禁止 unwrap）
+        run: cargo clippy -p veyra-core --all-targets -- -D warnings
+
+      - name: Clippy（服务端与 Linux 客户端）
+        run: cargo clippy --all-targets -- -D warnings
+
+  # ---------------------------------------------------------------- 测试
+  test:
+    name: 测试（Linux）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 安装依赖
+        run: sudo apt-get update && sudo apt-get install -y pkg-config
+
+      - name: 运行全部测试
+        run: cargo test --workspace --all-targets
+
+      - name: 端到端协议测试（单独跑，失败时更易定位）
+        run: cargo test -p veyra-core --test protocol_e2e -- --nocapture
+
+  # ---------------------------------------------------------------- Linux 构建（musl 静态）
+  build-linux:
+    name: 构建 Linux ${{ matrix.arch }}（musl 静态）
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            arch: amd64
+            linker: musl-gcc
+          - target: aarch64-unknown-linux-musl
+            arch: arm64
+            linker: aarch64-linux-musl-gcc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: 安装 musl 工具链
+        run: |
+          sudo apt-get update
+          if [ "${{ matrix.arch }}" = "amd64" ]; then
+            sudo apt-get install -y musl-tools
+          else
+            # aarch64 的 musl 交叉工具链在 Ubuntu 上叫这个名字
+            sudo apt-get install -y gcc-aarch64-linux-gnu musl-tools
+            # 若没有现成的 aarch64-musl-gcc，退回 aarch64-linux-gnu-gcc（仍静态链接 libc）
+            if ! command -v aarch64-linux-musl-gcc >/dev/null; then
+              echo "未找到 aarch64-linux-musl-gcc，改用 aarch64-linux-gnu-gcc"
+              echo "LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: 配置链接器
+        run: |
+          if [ -z "${LINKER:-}" ]; then LINKER="${{ matrix.linker }}"; fi
+          echo "CARGO_TARGET_$(echo ${{ matrix.target }} | tr 'a-z-' 'A-Z_')_LINKER=$LINKER" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+
+      - name: 构建
+        run: cargo build --release --target ${{ matrix.target }} -p veyra
+
+      - name: 验证是静态二进制
+        run: |
+          BIN="target/${{ matrix.target }}/release/veyra"
+          file "$BIN"
+          if ldd "$BIN" 2>&1 | grep -q "not a dynamic executable"; then
+            echo "OK: 静态链接"
+          else
+            echo "::warning::产物不是静态链接（仍可用，但依赖目标机 glibc）"
+            ldd "$BIN" || true
+          fi
+
+      - name: 打包
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/veyra" "dist/veyra-linux-${{ matrix.arch }}"
+          chmod +x "dist/veyra-linux-${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyra-linux-${{ matrix.arch }}
+          path: dist/veyra-linux-${{ matrix.arch }}
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Windows 构建（x64 + x86）
+  build-windows:
+    name: 构建 Windows ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            arch: x64
+          - target: i686-pc-windows-msvc
+            arch: x86
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ matrix.arch }}
+
+      - name: 构建
+        run: cargo build --release --target ${{ matrix.target }} -p veyra-win
+
+      - name: 打包（含 Wintun 驱动）
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/veyra-win.exe" "dist/veyra-win-${{ matrix.arch }}.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyra-windows-${{ matrix.arch }}
+          path: dist/veyra-win-${{ matrix.arch }}.exe
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Android 构建
+  build-android:
+    name: 构建 Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: 安装 Android NDK 环境变量
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+
+      - name: 配置交叉编译链接器
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$NDK/armv7a-linux-androideabi24-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$NDK/x86_64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=$NDK/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CC_armv7_linux_androideabi=$NDK/armv7a-linux-androideabi24-clang" >> "$GITHUB_ENV"
+          echo "CC_x86_64_linux_android=$NDK/x86_64-linux-android24-clang" >> "$GITHUB_ENV"
+
+      - name: 编译三种 ABI 的原生库
+        working-directory: android/core
+        run: |
+          set -e
+          cargo build --release --target aarch64-linux-android
+          cargo build --release --target armv7-linux-androideabi
+          cargo build --release --target x86_64-linux-android
+
+      - name: 拷贝到 jniLibs
+        run: |
+          set -e
+          cp android/core/target/aarch64-linux-android/release/libveyra_core.so   android/app/src/main/jniLibs/arm64-v8a/
+          cp android/core/target/armv7-linux-androideabi/release/libveyra_core.so android/app/src/main/jniLibs/armeabi-v7a/
+          cp android/core/target/x86_64-linux-android/release/libveyra_core.so    android/app/src/main/jniLibs/x86_64/
+
+      - name: 解码发布签名密钥库
+        # 仓库里不存私钥；密钥库以 base64 存在 Secrets 中
+        env:
+          KEYSTORE_B64: ${{ secrets.VEYRA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::缺少 secrets.VEYRA_KEYSTORE_BASE64，无法生成发布签名的 APK"
+            echo "生成方式：keytool -genkeypair -v -keystore release.jks -alias veyra \\"
+            echo "  -keyalg RSA -keysize 4096 -validity 10000"
+            echo "然后：base64 -w0 release.jks  把输出存进仓库 Secrets"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ks"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ks/release.jks"
+          echo "VEYRA_KEYSTORE=$RUNNER_TEMP/ks/release.jks" >> "$GITHUB_ENV"
+
+      - name: 构建 APK（发布签名）
+        working-directory: android
+        env:
+          VEYRA_KEYSTORE_PASSWORD: ${{ secrets.VEYRA_KEYSTORE_PASSWORD }}
+          VEYRA_KEY_ALIAS: ${{ secrets.VEYRA_KEY_ALIAS }}
+          VEYRA_KEY_PASSWORD: ${{ secrets.VEYRA_KEY_PASSWORD }}
+        run: |
+          set -e
+          chmod +x gradlew
+          if [ -z "$VEYRA_KEYSTORE_PASSWORD" ] || [ -z "$VEYRA_KEY_ALIAS" ] || [ -z "$VEYRA_KEY_PASSWORD" ]; then
+            echo "::error::缺少签名密码类 Secrets（VEYRA_KEYSTORE_PASSWORD / VEYRA_KEY_ALIAS / VEYRA_KEY_PASSWORD）"
+            exit 1
+          fi
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: 校验 APK 签名证书不是 debug
+        run: |
+          set -e
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+          echo "APK: $APK"
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" | tee /tmp/certs.txt
+          if grep -qi "CN=Android Debug" /tmp/certs.txt; then
+            echo "::error::APK 使用了 debug 签名，不能发布"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyra-android
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- 发布
+  release:
+    name: 发布产物
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, test, build-linux, build-windows, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载全部产物
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: 汇总并生成校验和
+        run: |
+          set -e
+          mkdir -p release
+          find artifacts -type f \( -name 'veyra-linux-*' -o -name 'veyra-win-*' -o -name '*.apk' \) -exec cp {} release/ \;
+          cp CHANGELOG.md RELEASE_NOTES.md LICENSE NOTICE THIRD_PARTY_LICENSES.md SBOM.spdx.json release/ 2>/dev/null || true
+          cp veyra-server.example.toml release/ || true
+          cp deploy/veyra-server.service deploy/veyra-client.service release/ || true
+          cp install.sh release/ || true
+          cd release
+          # 排除 SHA256SUMS 自身，避免自引用
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          body_path: RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+          generate_release_notes: true

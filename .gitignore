@@ -1,0 +1,75 @@
+# ---------------------------------------------------------------- 构建产物
+/target/
+**/target/
+# cargo 的 CARGO_TARGET_DIR 可能是任意名字（如 target-verify），一并忽略
+/target-*/
+/target_*/
+/android/build/
+/android/app/build/
+/android/.gradle/
+/android/.idea/
+/android/local.properties
+/dist/
+*.exe
+*.apk
+*.aab
+*.dll
+*.pdb
+*.so.tmp
+*.dSYM/
+*.rlib
+*.rmeta
+.deps/
+.fingerprint/
+
+# ---------- Tauri / Vue 前端工程 ----------
+# node 依赖与构建产物不入库（CI 用 npm ci 重装）
+node_modules/
+# Vite 输出：由 `npm run build` 生成，tauri.conf.json 的 frontendDist 指向它
+windows-client/dist/
+# Rust 侧构建目录
+windows-client/src-tauri/target/
+# Tauri 生成的 schema 缓存
+windows-client/src-tauri/gen/
+
+# wintun 驱动必须随仓库分发（运行时必需，安装包要打进去），
+# 因此对上面通用的 *.dll 规则开一个例外
+!windows-client/src-tauri/wintun/**/*.dll
+
+# ---------------------------------------------------------------- 密钥与凭据
+# 绝不提交任何私钥或凭据
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+!deploy/certs/README.md
+# Android 发布签名配置（含密码）
+keystore.properties
+android/keystore.properties
+.env
+*.env
+!deploy/*.env.example
+server.toml
+server-identity.json
+client.toml
+client.env
+device.json
+identity.bin
+
+# ---------------------------------------------------------------- 本地状态
+# 站点发布目录（由 site/build.py 生成，含二进制，不入库）
+/build/
+/data/
+*.sock
+*.log
+*.tmp
+
+# ---------------------------------------------------------------- 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+*.swp
+*~

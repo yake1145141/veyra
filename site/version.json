@@ -1,0 +1,57 @@
+{
+  "version": "1.0.0",
+  "protocol": 2,
+  "released": "2026-12-04",
+  "notes": "1.0.0 正式版：完全开源、可自建服务端、客户端可改服务器地址、指标接口不再默认暴露公网、TCP 监听跟随配置。密钥派生改为 Argon2id + HKDF，设备身份改为 Ed25519 签名注册。",
+  "base": "https://veyra.axzt.top",
+  "_comment_artifacts": "只列出实际构建并校验过的产物。未构建的目标不在此列出，避免给出无法下载或校验失败的链接。",
+  "windows": {
+    "x64": {
+      "url": "/download/veyra-win-x64.exe",
+      "size": 5918208,
+      "sha256": "867d20bffa06d0e0e19c9874bb652c49122b09888d59f0d262eba373d96daa33",
+      "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
+      "installer": {
+        "size": 2173123,
+        "sha256": "048f0671df04dbfeef1c29654a0ffbb7f0e563c51807ab6edd69d1c0e2768411",
+        "url": "/download/Veyra_1.0.0_x64-setup.exe",
+        "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时（Win11 自带，Win10 多数已随 Edge 安装）"
+      },
+      "portable": {
+        "size": 6058496,
+        "sha256": "3405fd23b60800752b3d4f3b757ed6342bfed3210363ca751f81bfcf58924b79",
+        "url": "/download/veyra-win-x64.exe",
+        "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放在同一目录"
+      }
+    }
+  },
+  "android": {
+    "size": 6897111,
+    "sha256": "925c263675c563afcbe226f52a1a8ab0b8f41e48b5322d2daf01a52540d81381",
+    "url": "/download/veyra-android-1.0.0.apk"
+  },
+  "linux": {
+    "amd64": {
+      "size": 2132128,
+      "sha256": "12207b60b532deeae44cc971a04c5e5a5d4b8d398c9e05c6475ed782b4d45262",
+      "url": "/download/veyra-linux-amd64"
+    },
+    "arm64": {
+      "size": 1747464,
+      "sha256": "b0112218123a14df2b6da0591f16b6ef73ef278b84439f828236167f44ac8282",
+      "url": "/download/veyra-linux-arm64"
+    },
+    "_comment": "musl 静态链接，不依赖目标机 glibc 版本"
+  },
+  "server": {
+    "_comment": "服务端与 Linux 客户端是同一个二进制（用子命令区分），直接使用 veyra-linux-* 即可",
+    "same_as_linux": true
+  },
+  "crypto": {
+    "kdf": "Argon2id(19MiB,t=2,p=1) + HKDF-SHA256",
+    "identity": "Ed25519",
+    "server_auth": "Ed25519 指纹固定（TOFU）",
+    "forward_secrecy": "X25519 + HKDF 会话密钥",
+    "data_plane": "ChaCha20-Poly1305"
+  }
+}
