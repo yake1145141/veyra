@@ -135,10 +135,10 @@
     <p class="lead">输入<strong>网络名 + 密码</strong>，几台电脑就像插在同一台交换机上。<br>
       Windows 与 Linux 互通，<strong>P2P 打洞直连优先</strong>，打不通自动走中继。</p>
     <div class="cta">
-      <a class="btn primary" href="https://veyra.axzt.top/download/veyra-win-x64.exe" download>下载 Windows 版（v1.0.0）</a>
-      <a class="btn" href="download.html">Linux 安装方式</a>
+      <a class="btn primary" href="https://veyra.axzt.top/download/Veyra_1.0.0_x64-setup.exe" download>下载 Windows 安装包（v1.0.0）</a>
+      <a class="btn" href="download.html">其他平台</a>
     </div>
-    <p class="hint">Windows 安装包 2.8 MB · 需要管理员权限 · 无控制台黑框 · 支持自动更新</p>
+    <p class="hint">安装包约 2.1 MB，已内置 Wintun 与 WebView2 加载器，装完即用 · 需要管理员权限（创建虚拟网卡）</p>
   </section>
 
   <section id="features">
@@ -214,9 +214,10 @@ veyra status</code></pre>
     </details>
     <details>
       <summary>怎么升级到新版本？</summary>
-      <p>Windows：替换 <code>veyra-win-x64.exe</code> 即可（配置与身份保存在 <code>%APPDATA%\Veyra</code>，不会丢）。<br>
+      <p>Windows：运行新安装包覆盖安装即可（配置与身份保存在 <code>%APPDATA%\Veyra</code>，不会丢）。<br>
          Linux：替换二进制后重启服务，<code>sudo veyra upgrade --check</code> 可查看当前版本。<br>
-         自建服务端时，请先把服务端升到 1.0.0，再升级客户端——协议 v1 客户端会收到 <code>upgrade_required</code>。</p>
+         服务端可以强制老客户端升级：在 <code>server.toml</code> 里设置 <code>min_client_version = "1.0.0"</code>，
+         低于该版本的客户端会被拒绝并提示去下载新版本。</p>
     </details>
     <details>
       <summary>连不上、或者拿不到虚拟 IP 怎么办？</summary>
