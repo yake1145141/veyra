@@ -1,3 +1,35 @@
+## 官网 HTTPS 证书
+
+CDN 回源若走 HTTPS，源站必须能提供证书，否则 CDN 会返回
+521 Origin Down（连得上端口但 TLS 握手失败，现象与源站宕机一样）。
+
+把证书放到 /etc/nginx/certs/：
+
+`
+/etc/nginx/certs/fullchain.pem   644  root:root
+/etc/nginx/certs/privkey.pem     600  root:root
+`
+
+确认证书与私钥配对：
+
+`ash
+openssl x509 -noout -modulus -in /etc/nginx/certs/fullchain.pem | openssl md5
+openssl rsa  -noout -modulus -in /etc/nginx/certs/privkey.pem   | openssl md5
+# 两行必须相同
+`
+
+nginx 需要**同时**监听 80 与 443：CDN 会两个都试，只开 80 时
+走 HTTPS 回源就会 521。仓库里的 deploy/nginx-veyra-site.conf 只含 80，
+启用 HTTPS 时再加一份 443 的 server 块（见 deploy/nginx-veyra-ssl.conf）。
+
+验证：
+
+`ash
+echo | openssl s_client -connect 127.0.0.1:443 -servername veyra.axzt.top 2>&1 \
+  | grep -E 'subject=|Verify return code'
+# 期望：subject=CN = *.axzt.top  /  Verify return code: 0 (ok)
+`
+
 # 服务端部署
 
 本文是**可以照着操作**的教程。所有端口均以源码为准：
