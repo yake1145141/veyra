@@ -73,6 +73,12 @@ pub struct NetSnapshot {
     pub sent_bytes: u64,
     /// 累计接收字节（数据面载荷）
     pub recv_bytes: u64,
+    /// 观测到的服务端指纹（TOFU 学到或与固定值一致时有值）
+    pub server_fp: Option<String>,
+    /// 本网络是否启用了前向保密（服务端支持且用户未关闭）
+    pub fs_enabled: bool,
+    /// 已完成前向保密会话的对端数。>0 才说明数据面真的在用会话密钥。
+    pub fs_peers: usize,
 }
 
 /// 由引擎快照计算连接阶段。
@@ -149,6 +155,9 @@ pub fn snapshot_to_dto(snap: &crate::engine::Snapshot) -> NetSnapshot {
         recv_bytes: snap
             .recv_bytes
             .load(std::sync::atomic::Ordering::Relaxed),
+        server_fp: snap.server_fp.clone(),
+        fs_enabled: snap.fs_enabled,
+        fs_peers: snap.fs_peers,
     }
 }
 

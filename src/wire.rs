@@ -85,6 +85,30 @@ pub fn open(psk: &[u8; 32], buf: &[u8]) -> Option<Frame> {
     Some(Frame { kind, src, body: pt })
 }
 
+/// 只读报文头里的发送者 id，不解密。
+///
+/// `src_id` 在头部是明文，且被 AAD 绑定（改了会解密失败），因此可以在
+/// 选择解密密钥**之前**就知道这包是谁发的，从而按对端挑会话密钥。
+pub fn peek_src(buf: &[u8]) -> Option<u32> {
+    if buf.len() < HEADER_LEN + TAG_LEN || &buf[0..2] != MAGIC || buf[2] != VER {
+        return None;
+    }
+    Some(u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]))
+}
+
+/// 先用会话密钥试解，失败再回落到长期密钥。
+///
+/// 回退是必须的：握手有先后，对端可能已切到会话密钥而本端刚建立会话，
+/// 或反过来。只认一种会丢包，而且丢的是"突然开始不通"这种最难查的故障。
+pub fn open_either(session: Option<&[u8; 32]>, psk: &[u8; 32], buf: &[u8]) -> Option<Frame> {
+    if let Some(k) = session {
+        if let Some(f) = open(k, buf) {
+            return Some(f);
+        }
+    }
+    open(psk, buf)
+}
+
 /// 包一层中继路由头
 pub fn wrap_route(dest: u32, inner: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(6 + inner.len());
@@ -312,6 +336,44 @@ mod tests {
         let mut wrong = psk();
         wrong[0] ^= 0xFF;
         assert!(open(&wrong, &sealed).is_none(), "错误密钥必须解不开");
+    }
+
+    #[test]
+    fn 可以在解密前读到发送者() {
+        let sealed = seal(KIND_DATA, 0xDEAD_BEEF, &psk(), b"x").expect("seal 应成功");
+        assert_eq!(peek_src(&sealed), Some(0xDEAD_BEEF));
+        // 太短或魔数不对时不给结论，避免把垃圾数据当帧
+        assert!(peek_src(&sealed[..10]).is_none());
+        let mut bad = sealed.clone();
+        bad[0] = b'X';
+        assert!(peek_src(&bad).is_none());
+    }
+
+    #[test]
+    fn 会话密钥优先且可回落到长期密钥() {
+        let long_term = psk();
+        let session = [9u8; 32];
+        let body = b"payload".to_vec();
+
+        // 用会话密钥封的包：给了会话密钥就能解
+        let sealed_session = seal(KIND_DATA, 5, &session, &body).expect("seal 应成功");
+        let f = open_either(Some(&session), &long_term, &sealed_session).expect("应解出");
+        assert_eq!(f.body, body);
+
+        // 用长期密钥封的包：即使本端已有会话，也必须能回落解开。
+        // 这是握手时序不一致时不丢包的保证。
+        let sealed_long = seal(KIND_DATA, 5, &long_term, &body).expect("seal 应成功");
+        let f2 = open_either(Some(&session), &long_term, &sealed_long).expect("应回落到 psk");
+        assert_eq!(f2.body, body);
+
+        // 没有会话时就是普通 psk 解包
+        let f3 = open_either(None, &long_term, &sealed_long).expect("应解出");
+        assert_eq!(f3.body, body);
+
+        // 两个密钥都不对时必须失败，不能"解出"垃圾
+        let mut wrong = long_term;
+        wrong[1] ^= 0xFF;
+        assert!(open_either(Some(&session), &wrong, &sealed_long).is_none());
     }
 
     #[test]

@@ -65,7 +65,20 @@ const v = computed(() => store.version);
         </div>
         <div class="kv">
           <span class="kv__k">前向保密</span>
-          <span class="kv__v mono">X25519 · v{{ v?.fs_version ?? "—" }}</span>
+          <span class="kv__v mono">
+            X25519 · v{{ v?.fs_version ?? "—" }}
+          </span>
+        </div>
+        <div class="kv">
+          <span class="kv__k">当前生效</span>
+          <span class="kv__v">
+            <span
+              class="pill"
+              :class="store.fsState.active > 0 ? 'pill--ok' : 'pill--idle'"
+            >
+              {{ store.fsState.label }}
+            </span>
+          </span>
         </div>
         <div class="kv">
           <span class="kv__k">数据面</span>
@@ -85,7 +98,11 @@ const v = computed(() => store.version);
         <ul class="notes">
           <li>服务端只保存口令校验值，<b>无法解密</b>任何流量。</li>
           <li>数据密钥由你的密码派生，永不离开本机。</li>
-          <li>会话密钥每次连接都不同，密码事后泄露也解不开已结束的会话。</li>
+          <li>
+            前向保密握手一旦完成，数据面改用仅本次会话有效的密钥；
+            <b>仅对已完成握手的对端生效</b>，总览页会显示是否真的在用。
+          </li>
+          <li>服务端身份用 Ed25519 挑战验证，首次连接记录指纹，之后若变化会拒绝连接。</li>
           <li>私钥由 Windows DPAPI 保护，绑定当前用户账户。</li>
         </ul>
       </AppCard>
@@ -206,6 +223,23 @@ const v = computed(() => store.version);
   color: var(--text);
   min-width: 0;
   word-break: break-word;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-11);
+}
+.pill--ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.pill--idle {
+  background: var(--surface-2);
+  color: var(--text-faint);
 }
 
 .notes {

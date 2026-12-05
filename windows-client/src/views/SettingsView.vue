@@ -20,6 +20,7 @@ import {
   Zap,
   FolderSearch,
   TriangleAlert,
+  ShieldCheck,
 } from "@lucide/vue";
 
 import AppButton from "@/components/ui/AppButton.vue";
@@ -61,6 +62,8 @@ const draft = reactive<Settings>({
   tcp_fallback: true,
   theme: "system",
   auto_check_update: true,
+  server_fingerprint: "",
+  forward_secrecy: true,
 });
 
 const dirty = ref(false);
@@ -161,6 +164,20 @@ function promoteBackup(i: number) {
   draft.backup_servers.splice(i, 1);
   if (old) draft.backup_servers.push(old);
   store.toast("info", "已切换，点击「保存设置」生效");
+}
+
+/** 清除已固定的服务端指纹：下次连接重新走 TOFU。 */
+function clearFingerprint() {
+  draft.server_fingerprint = "";
+  // 只清草稿不够——指纹是写进配置的，这里同时落盘，避免用户忘了点保存
+  api
+    .saveSettings({ ...draft })
+    .then((s) => {
+      store.settings = s;
+      fillFrom(s);
+      store.toast("ok", "已清除服务端指纹，下次连接会重新记录");
+    })
+    .catch(() => store.toast("err", "清除失败"));
 }
 
 // ---------------- 外观 ----------------
@@ -442,6 +459,43 @@ const archText = computed(() => store.version?.arch ?? "—");
               />
               <p class="fineprint">
                 多个网络同时连接时会各自使用独立端口，此设置只对第一个连接生效。
+              </p>
+            </div>
+          </AppCard>
+
+          <AppCard>
+            <template #title>
+              <ShieldCheck :size="14" />
+              安全
+            </template>
+            <div class="rows">
+              <AppSwitch
+                v-model="draft.forward_secrecy"
+                label="启用前向保密"
+                description="与对端协商仅本次会话有效的密钥。服务端不支持时自动降级并记录日志；旧对端不受影响。"
+              />
+
+              <div class="fact">
+                <div class="fact__k">服务端指纹</div>
+                <div class="fact__v">
+                  <span v-if="draft.server_fingerprint" class="mono fp-full">
+                    {{ draft.server_fingerprint }}
+                  </span>
+                  <span v-else class="text-faint">
+                    尚未记录。下次连接成功后会写入，之后指纹变化将拒绝连接。
+                  </span>
+                </div>
+              </div>
+              <div v-if="draft.server_fingerprint" class="inline-actions">
+                <AppButton variant="subtle" size="sm" @click="clearFingerprint">
+                  <template #icon><Trash2 :size="13" /></template>
+                  清除已固定指纹
+                </AppButton>
+              </div>
+
+              <p class="fineprint">
+                指纹是服务端 Ed25519 公钥的摘要。服务端重装或换机后指纹会变，
+                此时需要清除旧指纹再连接——这正是防止被冒充的关键。
               </p>
             </div>
           </AppCard>
@@ -824,6 +878,14 @@ const archText = computed(() => store.version?.arch ?? "—");
 .testout--err {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.fp-full {
+  display: block;
+  word-break: break-all;
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  color: var(--text);
 }
 
 .fineprint {

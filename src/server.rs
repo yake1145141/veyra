@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,12 +37,12 @@ pub struct Network {
     pub cidr: u8,
     /// 房主设备码
     pub owner: String,
-    pub banned: HashSet<String>,
+    pub banned: BTreeSet<String>,
     /// 设备码 -> 虚拟 IP 末位（长期绑定）
-    pub vip_of: HashMap<String, u8>,
+    pub vip_of: BTreeMap<String, u8>,
     /// 设备身份登记：设备码 -> (公钥 hex, 是否吊销, 首次登记时间)
     #[serde(default)]
-    pub devices: HashMap<String, DeviceEntry>,
+    pub devices: BTreeMap<String, DeviceEntry>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -59,7 +59,7 @@ pub struct DeviceEntry {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Persist {
-    pub nets: HashMap<String, Network>,
+    pub nets: BTreeMap<String, Network>,
 }
 
 struct Peer {
@@ -353,7 +353,7 @@ fn relay_fs(
 }
 
 struct Inner {
-    nets: HashMap<String, Network>,
+    nets: BTreeMap<String, Network>,
     peers: HashMap<u32, Peer>,
     next_id: u32,
     /// 全局 nonce 缓存，用于拒绝重放的注册请求
@@ -416,7 +416,7 @@ fn state_mac_key(identity: &ServerIdentity) -> [u8; 32] {
 ///
 /// `HashMap` 的迭代顺序每个进程都不同，直接对 `serde_json` 输出签名会
 /// 导致重启后校验必然失败。因此按网络名排序后逐个喂入。
-fn compute_state_mac(key: &[u8; 32], nets: &HashMap<String, Network>) -> String {
+fn compute_state_mac(key: &[u8; 32], nets: &BTreeMap<String, Network>) -> String {
     let mut names: Vec<&String> = nets.keys().collect();
     names.sort();
     // 把每个网络序列化成一块，连名字一起喂进去
@@ -515,7 +515,7 @@ fn save(inner: &Inner, dir: &str, identity: &ServerIdentity) {
     }
 }
 
-fn alloc_cidr(nets: &HashMap<String, Network>) -> u8 {
+fn alloc_cidr(nets: &BTreeMap<String, Network>) -> u8 {
     for n in 0u8..=255 {
         if !nets.values().any(|x| x.cidr == n) {
             return n;
@@ -602,7 +602,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
     let port: u16 = cfg.bind.rsplit(':').next().unwrap_or("7777").parse().unwrap_or(7777);
 
     let inner: Shared = Arc::new(Mutex::new(Inner {
-        nets: HashMap::new(),
+        nets: BTreeMap::new(),
         peers: HashMap::new(),
         next_id: 1,
         nonces: NonceCache::new(),
@@ -1566,5 +1566,97 @@ fn admin_socket(path: &str, inner: Shared, state_dir: String, identity: Arc<Serv
         };
         let _ = s.write_all(out.as_bytes());
         let _ = s.write_all(b"\n");
+    }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod state_tests {
+    use super::*;
+
+    fn dev(pk: &str) -> DeviceEntry {
+        DeviceEntry {
+            pubkey: pk.to_string(),
+            revoked: false,
+            first_seen: 1,
+        }
+    }
+
+    fn net(owner: &str, vips: &[(&str, u8)], bans: &[&str]) -> Network {
+        let mut vip_of = BTreeMap::new();
+        let mut devices = BTreeMap::new();
+        for (d, v) in vips {
+            vip_of.insert(d.to_string(), *v);
+            devices.insert(d.to_string(), dev("aa"));
+        }
+        let mut banned = BTreeSet::new();
+        for b in bans {
+            banned.insert(b.to_string());
+        }
+        Network {
+            verify_key: "bb".into(),
+            salt: "cc".into(),
+            cidr: 1,
+            owner: owner.to_string(),
+            banned,
+            vip_of,
+            devices,
+        }
+    }
+
+    /// 状态文件的 MAC 必须是**确定性**的。
+    ///
+    /// 曾经用 HashMap/HashSet 承载 nets / vip_of / devices / banned，
+    /// 序列化顺序每个进程都不同，导致 MAC 每次启动都不一样：
+    /// 服务端第一次重启就会误判「状态文件被篡改」而拒绝启动。
+    /// 这个测试把「持久化结构必须有序」钉死，防止改回无序容器。
+    #[test]
+    fn 状态_MAC_对插入顺序不敏感() {
+        let key = [7u8; 32];
+
+        // 两种插入顺序，内容完全相同
+        let mut a: BTreeMap<String, Network> = BTreeMap::new();
+        a.insert("net-b".into(), net("dev-2", &[("dev-2", 3), ("dev-1", 2)], &["x"]));
+        a.insert("net-a".into(), net("dev-1", &[("dev-1", 2)], &[]));
+
+        let mut b: BTreeMap<String, Network> = BTreeMap::new();
+        b.insert("net-a".into(), net("dev-1", &[("dev-1", 2)], &[]));
+        b.insert("net-b".into(), net("dev-2", &[("dev-1", 2), ("dev-2", 3)], &["x"]));
+
+        let ma = compute_state_mac(&key, &a);
+        let mb = compute_state_mac(&key, &b);
+        assert_eq!(ma, mb, "MAC 必须与插入顺序无关");
+
+        // 再算一次必须完全一致（同一进程内重复）
+        assert_eq!(ma, compute_state_mac(&key, &a));
+    }
+
+    /// 内容变了 MAC 就必须变，否则完整性校验形同虚设。
+    #[test]
+    fn 内容变化会改变_MAC() {
+        let key = [7u8; 32];
+        let mut a: BTreeMap<String, Network> = BTreeMap::new();
+        a.insert("net".into(), net("dev-1", &[("dev-1", 2)], &[]));
+        let m1 = compute_state_mac(&key, &a);
+
+        let mut b = a.clone();
+        b.get_mut("net").unwrap().banned.insert("attacker".into());
+        let m2 = compute_state_mac(&key, &b);
+        assert_ne!(m1, m2, "封禁列表变化必须改变 MAC");
+
+        let mut c = a.clone();
+        c.get_mut("net").unwrap().owner = "attacker".into();
+        assert_ne!(m1, compute_state_mac(&key, &c), "房主变化必须改变 MAC");
+    }
+
+    /// 密钥不同则 MAC 不同（防止身份被替换后仍能通过校验）
+    #[test]
+    fn 不同密钥得到不同_MAC() {
+        let mut nets: BTreeMap<String, Network> = BTreeMap::new();
+        nets.insert("n".into(), net("d", &[("d", 2)], &[]));
+        assert_ne!(
+            compute_state_mac(&[1u8; 32], &nets),
+            compute_state_mac(&[2u8; 32], &nets)
+        );
     }
 }

@@ -259,6 +259,24 @@ pub async fn connect(
         (slot.0, chosen)
     };
 
+    // 首次连接成功后把服务端指纹写回配置（TOFU）。
+    // 注意取 inner() 的 Arc 而不是 State 本身：闭包要 'static，
+    // State<'a, _> 带着命令的生命周期，不能跨线程长期持有。
+    let st_fp: std::sync::Arc<crate::state::AppState> = state.inner().clone();
+    let on_new_fingerprint: std::sync::Arc<dyn Fn(String) + Send + Sync> =
+        std::sync::Arc::new(move |fp: String| {
+            if let Ok(mut s) = st_fp.settings.lock() {
+                if s.server_fingerprint == fp {
+                    return;
+                }
+                s.server_fingerprint = fp.clone();
+                let snapshot = s.clone();
+                drop(s);
+                let _ = snapshot.save();
+            }
+            crate::logs::record(&format!("[sup] 已记住服务端指纹 {fp}"));
+        });
+
     let cfg = Start {
         net: net.clone(),
         password,
@@ -267,6 +285,13 @@ pub async fn connect(
         name: settings.name.clone(),
         adapter: adapter.clone(),
         port,
+        fingerprint: if settings.server_fingerprint.trim().is_empty() {
+            None
+        } else {
+            Some(settings.server_fingerprint.clone())
+        },
+        forward_secrecy: settings.forward_secrecy,
+        on_new_fingerprint: Some(on_new_fingerprint),
     };
 
     let engine = Engine::start(cfg);

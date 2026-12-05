@@ -58,6 +58,39 @@ export const useAppStore = defineStore("app", () => {
     snapshots.value.reduce((n, s) => n + s.peer_count, 0),
   );
 
+  /** 前向保密的**真实**状态。
+   *
+   * 区分三件事，不能混为一谈：
+   *   supported —— 服务端声明支持
+   *   enabled   —— 本网络实际开启了握手
+   *   active    —— 有对端完成了会话，数据面才真的在用会话密钥
+   *
+   * 界面上「已启用」只在 active > 0 时才出现，避免把「支持」显示成「正在用」。
+   */
+  const fsState = computed(() => {
+    const s = primarySnapshot.value;
+    if (!s) return { enabled: false, active: 0, label: "未连接" };
+    if (!s.fs_enabled) {
+      return {
+        enabled: false,
+        active: 0,
+        label: s.phase === "connected" ? "未启用" : "未连接",
+      };
+    }
+    if (s.fs_peers > 0) {
+      return {
+        enabled: true,
+        active: s.fs_peers,
+        label: `已启用（${s.fs_peers} 个对端）`,
+      };
+    }
+    return {
+      enabled: true,
+      active: 0,
+      label: s.peer_count > 0 ? "握手中" : "等待对端",
+    };
+  });
+
   /** 是否启用动画：用户开关 && 系统没要求减少动效 */
   const animationsOn = computed(
     () => (settings.value?.animations ?? true) && !reducedMotionOS.value,
@@ -175,6 +208,7 @@ export const useAppStore = defineStore("app", () => {
     anyConnected,
     totalPeers,
     animationsOn,
+    fsState,
     // 动作
     toast,
     dismissToast,

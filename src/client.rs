@@ -404,11 +404,18 @@ fn verify_server_identity(
 
     let m = Ctrl::ServerChallenge { nonce: hex::encode(nonce) };
     let b = serde_json::to_vec(&m)?;
-    udp.send_to(&b, sup)?;
 
+    // UDP 会丢包：实测同一个挑战第一次可能无应答、第二次立刻返回。
+    // 只发一次就放弃会造成「有时连得上、有时连不上」的偶发故障，
+    // 因此按固定间隔重发同一个 nonce（服务端可安全重复应答）。
     let deadline = Instant::now() + timeout;
+    let mut next_resend = Instant::now();
     let mut buf = [0u8; 8192];
     let reply = loop {
+        if Instant::now() >= next_resend {
+            let _ = udp.send_to(&b, sup);
+            next_resend = Instant::now() + Duration::from_millis(800);
+        }
         if Instant::now() >= deadline {
             // 服务端不支持身份挑战（0.7.x 或非 Veyra 服务端）。
             // 这不一定是错误：如果用户没有固定指纹，我们就无从验证，
@@ -489,8 +496,14 @@ fn verify_server_identity(
 ///
 /// 返回要发给服务端（由它转给对端）的报文。若该对端已有会话或正在握手中
 /// （3 秒内发过），返回 `None`，避免每轮循环都重发。
-fn fs_start(peer: &mut Peer, net: &str, _my_device: &str) -> Option<Ctrl> {
+fn fs_start(peer: &mut Peer, net: &str, my_device: &str) -> Option<Ctrl> {
     if peer.session.is_some() {
+        return None;
+    }
+    // 只由设备码较小的一方主动发起（tie-breaker）。
+    // 否则双方会同时当发起方、互相覆盖临时密钥，表现为
+    // 「会话已建立」与「反向确认失败」无限交替。
+    if my_device >= peer.device.as_str() {
         return None;
     }
     if let Some(t) = peer.fs_started {
@@ -529,6 +542,34 @@ fn fs_on_init(
     }
     let mut peer_pub = [0u8; 32];
     peer_pub.copy_from_slice(&raw);
+
+    // 收到 FsInit：无条件以响应方身份处理。本端若正在发起，
+    // 先丢弃自己的临时密钥与半成品会话，避免两边各持一份导致 MAC 对不上。
+    let was_initiator = peer.fs_initiator;
+    peer.fs_initiator = false;
+    peer.fs_started = None;
+
+    // 幂等：对方重发同一个 FsInit（FsResp 丢失时会发生）必须复用已有临时密钥，
+    // 重新生成会让对方随后的 FsConfirm 对不上，表现为「反向确认失败」无限循环。
+    if !was_initiator {
+        if let (Some(existing), Some(prev_pub)) = (peer.eph.as_ref(), peer.peer_eph_pub) {
+            if prev_pub == peer_pub {
+                let my_pub = peer.my_eph_pub?;
+                let ctx = HandshakeCtx::new(net, &peer.device, my_device);
+                let keys = existing.derive_session(&peer_pub, &ctx, data_key, false).ok()?;
+                let mac = keys
+                    .handshake_mac(&ctx, &peer_pub, &my_pub, MacDir::Resp)
+                    .ok()?;
+                return Some(Ctrl::FsResp {
+                    from: String::new(),
+                    to: peer.device.clone(),
+                    eph: hex::encode(my_pub),
+                    mac: hex::encode(mac),
+                });
+            }
+        }
+    }
+    peer.session = None;
 
     let eph = Ephemeral::generate();
     let my_pub = eph.public();
@@ -598,7 +639,9 @@ fn fs_on_resp(
     }
 
     // 会话建立；反向确认让对端也确认我持有正确的 data_key
-    let confirm = keys.handshake_mac(&ctx, &peer_pub, &my_pub, MacDir::Confirm).ok()?;
+    // 参数顺序固定为 (发起方, 响应方)。本端是发起方，所以是 (my_pub, peer_pub)。
+    // 写成 (peer_pub, my_pub) 会让响应方验不过，表现为「反向确认失败」。
+    let confirm = keys.handshake_mac(&ctx, &my_pub, &peer_pub, MacDir::Confirm).ok()?;
     peer.peer_eph_pub = Some(peer_pub);
     peer.session = Some(keys);
     peer.fs_started = None;
@@ -946,7 +989,14 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                         }
                     }
                     for (id, kind, payload) in targets {
-                        if let Ok(sealed) = wire::seal(kind, my_id.max(1), &psk, &payload) {
+                        // 密钥按**对端**选：与该对端完成前向保密握手后就用会话密钥。
+                        // 旧对端不发起握手，因此始终走 psk，互通性不受影响。
+                        let key: [u8; 32] = peers
+                            .get(&id)
+                            .and_then(|p| p.session.as_ref())
+                            .map(|s| s.session)
+                            .unwrap_or(psk);
+                        if let Ok(sealed) = wire::seal(kind, my_id.max(1), &key, &payload) {
                             let direct = peers.get(&id).and_then(|p| p.direct_until).map(|t| t > now).unwrap_or(false);
                             if direct {
                                 if let Some(a) = peers.get(&id).and_then(|p| p.udp) {
@@ -980,7 +1030,11 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                     let data = &pkt[..n];
                     if let Some((dest, inner)) = wire::parse_route(data) {
                         if dest == my_id {
-                            if let Some(f) = wire::open(&psk, inner) {
+                            let sess: Option<[u8; 32]> = wire::peek_src(inner)
+                        .and_then(|s| peers.get(&s))
+                        .and_then(|p| p.session.as_ref())
+                        .map(|s| s.session);
+                    if let Some(f) = wire::open_either(sess.as_ref(), &psk, inner) {
                                 if f.kind == wire::KIND_PING {
                                     if let Ok(pong) = wire::seal(wire::KIND_PONG, my_id, &psk, &f.body) {
                                         let _ = udp.send_to(&wire::wrap_route(f.src, &pong), sup);
@@ -1128,7 +1182,11 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                         }
                         continue;
                     }
-                    if let Some(f) = wire::open(&psk, data) {
+                    let sess_d: Option<[u8; 32]> = wire::peek_src(data)
+                        .and_then(|s| peers.get(&s))
+                        .and_then(|p| p.session.as_ref())
+                        .map(|s| s.session);
+                    if let Some(f) = wire::open_either(sess_d.as_ref(), &psk, data) {
                         if f.src != my_id {
                             if let Some(p) = peers.get_mut(&f.src) {
                                 p.udp = Some(from);

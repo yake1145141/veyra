@@ -2,8 +2,11 @@
 # Veyra 1.0.0 安装脚本（Linux）
 #
 # 用法：
-#   curl -fsSL https://example.com/install.sh | sudo bash
+#   curl -fsSL https://veyra.axzt.top/install.sh | sudo bash
 #   或下载后：sudo ./install.sh [--server|--client]
+#
+# 自建镜像：用 VEYRA_BASE 指定二进制所在目录，例如
+#   curl -fsSL https://你的域名/install.sh | sudo VEYRA_BASE=https://你的域名/download bash
 #
 # 设计原则：
 #   * 默认安装服务端，可用 --client 安装客户端。
@@ -14,7 +17,7 @@
 
 set -euo pipefail
 
-BASE="${VEYRA_BASE:-https://github.com/veyra/veyra/releases/download/v1.0.0}"
+BASE="${VEYRA_BASE:-https://veyra.axzt.top/download}"
 BIN_DIR="/usr/local/bin"
 ETC_DIR="/etc/veyra"
 STATE_DIR="/var/lib/veyra"
@@ -29,7 +32,7 @@ for arg in "$@"; do
     --server) MODE="server" ;;
     --client) MODE="client" ;;
     -h|--help)
-      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "未知参数：$arg（可用：--server / --client / --help）" ;;

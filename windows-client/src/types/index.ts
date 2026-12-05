@@ -40,6 +40,12 @@ export interface NetSnapshot {
   sent_bytes: number;
   /** 累计接收字节 */
   recv_bytes: number;
+  /** 观测到的服务端指纹（TOFU 学到或与固定值一致时有值） */
+  server_fp: string | null;
+  /** 本网络是否启用了前向保密（服务端支持且用户未关闭） */
+  fs_enabled: boolean;
+  /** 已完成前向保密会话的对端数。>0 才代表数据面真的在用会话密钥 */
+  fs_peers: number;
 }
 
 export interface SavedNetView {
@@ -74,6 +80,10 @@ export interface Settings {
   tcp_fallback: boolean;
   theme: "system" | "light" | "dark";
   auto_check_update: boolean;
+  /** 已固定的服务端指纹。空 = 首次连接时 TOFU 学习 */
+  server_fingerprint: string;
+  /** 是否允许前向保密握手 */
+  forward_secrecy: boolean;
 }
 
 export interface ConnectResult {

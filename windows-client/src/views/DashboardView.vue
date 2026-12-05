@@ -161,6 +161,13 @@ function fmtRate(bps: number): string {
   return `${(bps / 1024 / 1024).toFixed(2)} MB/s`;
 }
 
+/** 指纹很长，界面上只显示前 8/后 4 位，悬停看全文 */
+function shortFp(fp: string): string {
+  const clean = fp.replace(/[^0-9a-fA-F:]/g, "");
+  if (clean.length <= 20) return clean;
+  return clean.slice(0, 12) + "…" + clean.slice(-4);
+}
+
 function fmtLatency(ms: number | null): string {
   return ms === null ? "—" : `${Math.round(ms)} ms`;
 }
@@ -340,6 +347,23 @@ function fmtLatency(ms: number | null): string {
           <span class="kv__v">
             <ShieldCheck :size="12" class="inline-icon" />
             ChaCha20-Poly1305
+          </span>
+        </div>
+        <div class="kv">
+          <span class="kv__k">前向保密</span>
+          <span class="kv__v">
+            <span
+              class="pill"
+              :class="store.fsState.active > 0 ? 'pill--ok' : 'pill--idle'"
+            >
+              {{ store.fsState.label }}
+            </span>
+          </span>
+        </div>
+        <div v-if="snap?.server_fp" class="kv">
+          <span class="kv__k">服务端指纹</span>
+          <span class="kv__v mono fp selectable" :title="snap.server_fp">
+            {{ shortFp(snap.server_fp) }}
           </span>
         </div>
         <div class="kv">
@@ -683,6 +707,14 @@ function fmtLatency(ms: number | null): string {
   padding: 0 8px;
   border-radius: var(--r-full);
   font-size: var(--fs-11);
+}
+.fp {
+  font-size: var(--fs-11);
+  cursor: help;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pill--ok {
   background: var(--success-soft);

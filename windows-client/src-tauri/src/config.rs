@@ -95,6 +95,14 @@ pub struct Settings {
     // ---------- 更新 ----------
     #[serde(default = "t")]
     pub auto_check_update: bool,
+    /// 已固定的服务端指纹（TOFU）。为空表示首次连接时学习。
+    ///
+    /// 服务端被替换、或中间人换了一张证书时指纹会变，此时拒绝连接。
+    #[serde(default)]
+    pub server_fingerprint: String,
+    /// 是否允许前向保密握手。服务端不支持时自动降级。
+    #[serde(default = "t")]
+    pub forward_secrecy: bool,
 }
 
 fn default_theme() -> String {
@@ -120,6 +128,8 @@ impl Default for Settings {
             tcp_fallback: true,
             theme: "system".into(),
             auto_check_update: true,
+            server_fingerprint: String::new(),
+            forward_secrecy: true,
         }
     }
 }

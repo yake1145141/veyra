@@ -364,7 +364,7 @@ relay_mbps_per_peer = 0.0     relay_burst_s = 0.1
 | 跨平台 | ✅ | Linux amd64/arm64、Windows x64、Android 三 ABI |
 | 虚拟局域网 | ✅ | L2/L3 双模式，打洞/中继/TCP 三路 |
 | 数据面端到端加密 | ✅ | ChaCha20-Poly1305，服务端无 `data_key` |
-| 前向保密 | ✅ Linux+服务端 | X25519 + HKDF，有 13 个测试；**图形客户端未接入** |
+| 前向保密 | ✅ Windows+Linux+服务端 | X25519 + HKDF，数据面在握手完成后改用会话密钥；**Android 未接入** |
 | 服务端身份验证 | ✅ | Ed25519 指纹固定，有 14 个测试 |
 | 审计/状态完整性 | ✅ | HMAC 签名，不匹配拒绝启动 |
 | 不破坏既有能力 | ✅ | 打洞/中继/TCP/加密全部保留 |
@@ -398,7 +398,7 @@ relay_mbps_per_peer = 0.0     relay_burst_s = 0.1
 
 | 功能 | 状态 | 说明 |
 |------|------|------|
-| **前向保密（Windows / Android 客户端）** | ❌ 未接入 | 核心实现（`veyra-core::forward_secrecy`）已完成并通过 13 个测试，Linux 客户端与服务端已接入并使用；**两个图形客户端仍在用长期 `data_key`** |
+| **前向保密（Android 客户端）** | ❌ 未接入 | 核心实现（`veyra-core::forward_secrecy`）已完成并通过 13 个测试，Linux 客户端与服务端已接入并使用；**两个图形客户端仍在用长期 `data_key`** |
 | **多节点高可用 / 集群** | ❌ 未实现 | 单服务端故障即全网不可用 |
 | **控制面加密** | ❌ 未实现 | 网络名、设备码、显示名以 JSON 明文传输 |
 | **UI 视觉重做** | ❌ 未做 | Windows 仍为原生 Win32 控件，Android 仍为 Material 基础布局 |
@@ -450,6 +450,6 @@ apksigner verify --print-certs dist/veyra-android-1.0.0.apk
 
 ### 12.3 建议的后续版本
 
-* **1.1**：把前向保密接入 Windows / Android 客户端；逐消息棘轮
+* **1.1**：把前向保密接入 Android 客户端；逐消息棘轮
 * **1.2**：集群 / 多节点高可用
 * **2.0**：控制面加密、协议再演进

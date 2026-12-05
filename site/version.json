@@ -12,14 +12,14 @@
       "sha256": "867d20bffa06d0e0e19c9874bb652c49122b09888d59f0d262eba373d96daa33",
       "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
       "installer": {
-        "size": 2131123,
-        "sha256": "e8c50196e4cb348781cbd69d4c1dd5c5c3547c04068f3e6dff9c9832dcaaea17",
+        "size": 2172383,
+        "sha256": "ba4cc214d4b1a0d1f25f319935f9a0647c52a8df6b54a4f346ed1c6d0ac95e79",
         "url": "/download/Veyra_1.0.0_x64-setup.exe",
         "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时（Win11 自带，Win10 多数已随 Edge 安装）"
       },
       "portable": {
-        "size": 5966848,
-        "sha256": "572c45d36adc4d8afc214ab9d8bc55b04df844c56fac478de2d42a7444cc0c38",
+        "size": 6056960,
+        "sha256": "1148e019839dc74852c503c06197e432a5b293b556fdf7c1025a9b28d8039f9b",
         "url": "/download/veyra-win-x64.exe",
         "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放在同一目录"
       }
@@ -32,13 +32,13 @@
   },
   "linux": {
     "amd64": {
-      "size": 2113200,
-      "sha256": "1b98a5ac804096f397bbbd4df0b20930fbc6275e36a003e4be95ff891e5e1211",
+      "size": 2132128,
+      "sha256": "12207b60b532deeae44cc971a04c5e5a5d4b8d398c9e05c6475ed782b4d45262",
       "url": "/download/veyra-linux-amd64"
     },
     "arm64": {
-      "size": 1738968,
-      "sha256": "94200b30af623f933d6f6242f4868809b5ad09f134328c963d34f9ec92e860fe",
+      "size": 1747464,
+      "sha256": "b0112218123a14df2b6da0591f16b6ef73ef278b84439f828236167f44ac8282",
       "url": "/download/veyra-linux-arm64"
     },
     "_comment": "musl 静态链接，不依赖目标机 glibc 版本"

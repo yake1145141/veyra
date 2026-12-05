@@ -357,6 +357,67 @@ mod tests {
     }
 
     /// 两个方向的 MAC 必须不同，否则反向确认没有意义。
+
+    /// 完整三步握手的往返一致性。
+    ///
+    /// 这个测试专门盯住最容易搞错的地方：handshake_mac 的参数顺序
+    /// 固定为 (发起方公钥, 响应方公钥)，两个方向必须各自传对。
+    /// 曾经在「发起方算 FsConfirm」时写反，导致响应方永远验不过，
+    /// 表现为客户端日志里「反向确认失败」无限循环、会话建不起来。
+    #[test]
+    fn 三步握手两个方向都能验过() {
+        let net = "demo";
+        let data_key = [0x5Au8; 32];
+        let a_dev = "VY-AAAA-AAAA";
+        let b_dev = "VY-BBBB-BBBB";
+
+        // A 发起
+        let a_eph = Ephemeral::generate();
+        let a_pub = a_eph.public();
+
+        // B 响应
+        let b_eph = Ephemeral::generate();
+        let b_pub = b_eph.public();
+
+        // ctx 描述的是「谁发起、谁响应」这个客观事实，双方看到的是**同一个** ctx。
+        // 写反会让 encode() 出来的字节不同，MAC 自然对不上。
+        let ctx_a = HandshakeCtx::new(net, a_dev, b_dev); // A 是发起方
+        let ctx_b = HandshakeCtx::new(net, a_dev, b_dev); // B 眼里发起方同样是 A
+
+        // 双方各自派生会话密钥（注意 i_am_initiator 相反）
+        let a_keys = a_eph.derive_session(&b_pub, &ctx_a, &data_key, true).unwrap();
+        let b_keys = b_eph.derive_session(&a_pub, &ctx_b, &data_key, false).unwrap();
+
+        // 会话密钥必须一致，否则后续数据面根本解不开
+        assert_eq!(a_keys.session, b_keys.session, "两侧会话密钥必须相同");
+
+        // 1) B 算 FsResp 的 MAC：(发起方=a_pub, 响应方=b_pub)
+        let resp_mac = b_keys
+            .handshake_mac(&ctx_b, &a_pub, &b_pub, MacDir::Resp)
+            .unwrap();
+        // A 验证：同样是 (a_pub, b_pub)
+        assert!(
+            a_keys.verify_handshake_mac(&ctx_a, &a_pub, &b_pub, MacDir::Resp, &resp_mac),
+            "FsResp 的 MAC 必须能被发起方验过"
+        );
+
+        // 2) A 算 FsConfirm 的 MAC：(发起方=a_pub, 响应方=b_pub)
+        let confirm_mac = a_keys
+            .handshake_mac(&ctx_a, &a_pub, &b_pub, MacDir::Confirm)
+            .unwrap();
+        // B 验证：同样是 (a_pub, b_pub) —— 这一步之前写反过
+        assert!(
+            b_keys.verify_handshake_mac(&ctx_b, &a_pub, &b_pub, MacDir::Confirm, &confirm_mac),
+            "FsConfirm 的 MAC 必须能被响应方验过"
+        );
+
+        // 3) 反过来传（响应方, 发起方）必须失败，锁住顺序语义
+        assert!(
+            !b_keys.verify_handshake_mac(&ctx_b, &b_pub, &a_pub, MacDir::Confirm, &confirm_mac),
+            "公钥顺序写反时必须验不过，否则说明顺序没有约束力"
+        );
+    }
+
     #[test]
     fn 正向与反向_mac_必须不同() {
         let a = Ephemeral::generate();

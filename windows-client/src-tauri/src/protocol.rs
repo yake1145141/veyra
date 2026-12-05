@@ -55,6 +55,30 @@ pub fn open(psk: &[u8; 32], buf: &[u8]) -> Option<Frame> {
     Some(Frame { kind, src, body: pt })
 }
 
+/// 只读报文头里的发送者 id，不解密。
+///
+/// `src_id` 在头部是明文（AAD 绑定，改了会解密失败），所以可以在选择
+/// 解密密钥之前先知道「这包是谁发的」，从而按对端挑会话密钥。
+pub fn peek_src(buf: &[u8]) -> Option<u32> {
+    if buf.len() < HEADER_LEN + TAG_LEN || &buf[0..2] != MAGIC || buf[2] != VER {
+        return None;
+    }
+    Some(u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]))
+}
+
+/// 先用会话密钥试解，失败再回落到长期密钥。
+///
+/// 回退是必要的：握手完成有先后，对端可能已经切到会话密钥而我这边还没建立，
+/// 或者反过来——本端刚建立会话、对端还在用长期密钥。只试一种会丢包。
+pub fn open_either(session: Option<&[u8; 32]>, psk: &[u8; 32], buf: &[u8]) -> Option<Frame> {
+    if let Some(k) = session {
+        if let Some(f) = open(k, buf) {
+            return Some(f);
+        }
+    }
+    open(psk, buf)
+}
+
 pub fn wrap_route(dest: u32, inner: &[u8]) -> Vec<u8> {
     let mut o = Vec::with_capacity(6 + inner.len());
     o.extend_from_slice(ROUTE_MAGIC);
@@ -233,4 +257,63 @@ pub enum Ctrl {
         /// HMAC(mac_key, ctx || eph_b || eph_a) —— 注意顺序与 FsResp 相反
         mac: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn psk() -> [u8; 32] {
+        [7u8; 32]
+    }
+
+    #[test]
+    fn seal_open_roundtrip() {
+        let body = b"hello veyra".to_vec();
+        let sealed = seal(KIND_DATA, 42, &psk(), &body).expect("seal");
+        let f = open(&psk(), &sealed).expect("open");
+        assert_eq!(f.kind, KIND_DATA);
+        assert_eq!(f.src, 42);
+        assert_eq!(f.body, body);
+    }
+
+    #[test]
+    fn wrong_key_rejected() {
+        let sealed = seal(KIND_DATA, 1, &psk(), b"secret").expect("seal");
+        let mut wrong = psk();
+        wrong[0] ^= 0xFF;
+        assert!(open(&wrong, &sealed).is_none());
+    }
+
+    #[test]
+    fn peek_src_before_decrypt() {
+        let sealed = seal(KIND_DATA, 0xDEAD_BEEF, &psk(), b"x").expect("seal");
+        assert_eq!(peek_src(&sealed), Some(0xDEAD_BEEF));
+        assert!(peek_src(&sealed[..10]).is_none());
+        let mut bad = sealed.clone();
+        bad[0] = b'X';
+        assert!(peek_src(&bad).is_none());
+    }
+
+    #[test]
+    fn session_key_preferred_and_falls_back() {
+        let long_term = psk();
+        let session = [9u8; 32];
+        let body = b"payload".to_vec();
+
+        let sealed_session = seal(KIND_DATA, 5, &session, &body).expect("seal");
+        let f = open_either(Some(&session), &long_term, &sealed_session).expect("session");
+        assert_eq!(f.body, body);
+
+        let sealed_long = seal(KIND_DATA, 5, &long_term, &body).expect("seal");
+        let f2 = open_either(Some(&session), &long_term, &sealed_long).expect("fallback");
+        assert_eq!(f2.body, body);
+
+        let f3 = open_either(None, &long_term, &sealed_long).expect("psk only");
+        assert_eq!(f3.body, body);
+
+        let mut wrong = long_term;
+        wrong[1] ^= 0xFF;
+        assert!(open_either(Some(&session), &wrong, &sealed_long).is_none());
+    }
 }
