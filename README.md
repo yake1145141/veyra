@@ -7,6 +7,9 @@ Windows / Linux / Android 三端互通。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-lightgrey)
+![Release](https://img.shields.io/badge/release-v1.0.0-brightgreen)
+
+**官网**：<https://veyra.axzt.top> ｜ **下载**：[Windows 安装包](https://veyra.axzt.top/download/Veyra_1.0.0_x64-setup.exe) · [Android APK](https://veyra.axzt.top/download/veyra-android-1.0.0.apk) · [Linux 二进制](https://veyra.axzt.top/download/veyra-linux-amd64)
 
 ---
 
