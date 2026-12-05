@@ -391,6 +391,7 @@ fn main() -> Result<()> {
                 state_dir: state_dir.clone(),
                 metrics_bind: metrics_addr.clone(),
                 admin_socket: file.admin_socket.clone(),
+                min_client_version: file.min_client_version.clone(),
                 peer_idle_s: idle,
                 tcp_fallback,
                 log_level: file.log_level.clone(),
@@ -423,6 +424,7 @@ fn main() -> Result<()> {
                 relay_burst_s: check.relay_burst_s,
                 server_name: check.server_name.clone(),
                 admin_socket: check.admin_socket.clone(),
+                min_client_version: check.min_client_version.clone(),
             })?;
         }
 

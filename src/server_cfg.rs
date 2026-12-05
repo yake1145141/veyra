@@ -44,6 +44,14 @@ pub struct ServerFile {
     /// 会失败。留空时使用主机名；仍为空则用 `veyra-supernode`。
     #[serde(default = "d_server_name")]
     pub server_name: String,
+    /// Minimum client software version (e.g. "1.0.0").
+    ///
+    /// Empty means no enforcement. When set, clients reporting an
+    /// older version get upgrade_required and are told where to
+    /// download. This lets us force upgrades without bumping the
+    /// protocol version.
+    #[serde(default)]
+    pub min_client_version: String,
 
     // ---------- 容量与资源保护 ----------
     /// 最大并发在线设备数（所有网络合计）。0 表示不限制（不建议）
@@ -164,6 +172,7 @@ impl Default for ServerFile {
             max_conns_per_ip: d_max_conns(),
             relay_mbps_per_peer: 0.0,
             relay_burst_s: d_burst(),
+            min_client_version: String::new(),
         }
     }
 }

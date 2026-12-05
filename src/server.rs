@@ -194,6 +194,8 @@ pub struct Cfg {
     /// 必须来自配置而不是硬编码：systemd 的 `RuntimeDirectory` 会把目录
     /// 交给服务用户，路径需要与之匹配，否则会因权限不足绑定失败。
     pub admin_socket: String,
+    /// Minimum client software version; empty disables enforcement.
+    pub min_client_version: String,
 }
 
 impl Cfg {
@@ -279,6 +281,33 @@ fn load_or_create_server_identity(state_dir: &str) -> Result<ServerIdentity> {
 ///
 /// nonce 由客户端提供，服务端不校验其新鲜度——重放这个应答没有意义，
 /// 因为客户端每次都用新的随机 nonce 校验签名。
+/// 比较两个语义化版本号，判断 a 是否低于 b。
+///
+/// 只比较数字段（1.0.10 > 1.0.9），忽略预发布后缀。
+/// 解析失败的段按 0 处理，避免畸形版本号让整条校验失效。
+fn version_lt(a: &str, b: &str) -> bool {
+    fn parts(v: &str) -> Vec<u64> {
+        v.trim()
+            .trim_start_matches('v')
+            .split('.')
+            .map(|x| {
+                let digits: String = x.chars().take_while(|c| c.is_ascii_digit()).collect();
+                digits.parse::<u64>().unwrap_or(0)
+            })
+            .collect()
+    }
+    let (pa, pb) = (parts(a), parts(b));
+    let n = pa.len().max(pb.len());
+    for i in 0..n {
+        let x = *pa.get(i).unwrap_or(&0);
+        let y = *pb.get(i).unwrap_or(&0);
+        if x != y {
+            return x < y;
+        }
+    }
+    false
+}
+
 fn handle_server_challenge(id: &ServerIdentity, server_name: &str, nonce_hex: &str) -> Ctrl {
     let raw = match hex::decode(nonce_hex.trim()) {
         Ok(r) if r.len() == veyra_core::server_identity::NONCE_LEN => r,
@@ -794,6 +823,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
                         match serde_json::from_str::<Ctrl>(&t) {
                             Ok(Ctrl::Reg {
                                 proto,
+                                client_ver,
                                 device,
                                 name,
                                 net,
@@ -814,6 +844,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
                                     &srv_identity,
                                     RegArgs {
                                         proto,
+                                        client_ver: &client_ver,
                                         device: &device,
                                         name: &name,
                                         net: &net,
@@ -965,6 +996,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
 /// 注册请求的参数包（避免函数签名过长）。
 struct RegArgs<'a> {
     proto: u16,
+    client_ver: &'a str,
     device: &'a str,
     name: &'a str,
     net: &'a str,
@@ -1016,6 +1048,32 @@ fn handle_reg(
     if a.proto > PROTO_VERSION {
         cnt.rejected.fetch_add(1, Ordering::Relaxed);
         return Ctrl::error(net, "server_outdated", "服务端版本过旧，请联系服务端管理员升级");
+    }
+
+    // 强制老客户端升级：协议版本相同但软件版本过低时仍然拒绝。
+    //
+    // 有了这条，服务端管理员只要改配置里的 min_client_version，
+    // 所有老客户端下次注册就会被要求升级，不必等协议版本变更。
+    // 客户端把 upgrade_required 当作致命错误（不重试），
+    // 所以不会像「密码错误」那样刷屏。
+    //
+    // 注意 `client_ver` 为空也要拒绝：1.0.0 之前的客户端根本不发这个字段，
+    // 而它们恰恰是要被强制升级的那批。若把空值当作「不校验」，
+    // 强制更新对真正的老客户端就完全失效了。
+    if !cfg.min_client_version.trim().is_empty() {
+        let ver = a.client_ver.trim();
+        if ver.is_empty() || version_lt(ver, &cfg.min_client_version) {
+            cnt.rejected.fetch_add(1, Ordering::Relaxed);
+            let shown = if ver.is_empty() { "未知（过旧）" } else { ver };
+            return Ctrl::error(
+                net,
+                "upgrade_required",
+                &format!(
+                    "客户端版本 {} 过旧，最低要求 {}，请到官网下载新版本",
+                    shown, cfg.min_client_version
+                ),
+            );
+        }
     }
 
     if net.is_empty() || a.device.is_empty() {
@@ -1269,6 +1327,7 @@ fn tcp_conn(
             let t = String::from_utf8_lossy(&buf).to_string();
             if let Ok(Ctrl::Reg {
                 proto,
+                client_ver,
                 device,
                 name,
                 net,
@@ -1291,6 +1350,7 @@ fn tcp_conn(
                     &identity,
                     RegArgs {
                         proto,
+                        client_ver: &client_ver,
                         device: &device,
                         name: &name,
                         net: &net,
@@ -1658,5 +1718,51 @@ mod state_tests {
             compute_state_mac(&[1u8; 32], &nets),
             compute_state_mac(&[2u8; 32], &nets)
         );
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::version_lt;
+
+    #[test]
+    fn 版本比较按数字段() {
+        assert!(version_lt("1.0.0", "1.0.1"));
+        assert!(version_lt("1.0.9", "1.0.10"), "10 应大于 9，不能按字符串比");
+        assert!(version_lt("1.9.0", "2.0.0"));
+        assert!(!version_lt("1.0.1", "1.0.0"));
+        assert!(!version_lt("1.0.0", "1.0.0"));
+    }
+
+    /// 1.0.0 之前的客户端不发 client_ver 字段。
+    /// 如果服务端把空值当作「不校验」，强制更新对真正的老客户端就完全失效了。
+    /// 这里用一个等价判据把该行为固定下来。
+    #[test]
+    fn 空版本也必须被拒绝() {
+        // 模拟服务端的判定：空字符串视为低于任何最低版本
+        let min = "1.0.0";
+        let decide = |ver: &str| -> bool {
+            let v = ver.trim();
+            v.is_empty() || version_lt(v, min)
+        };
+        assert!(decide(""), "空版本必须被拒绝");
+        assert!(decide("0.9.9"), "低于最低版本必须被拒绝");
+        assert!(!decide("1.0.0"), "等于最低版本应放行");
+        assert!(!decide("1.0.1"), "高于最低版本应放行");
+    }
+
+    #[test]
+    fn 版本比较容错() {
+        // 段数不同
+        assert!(version_lt("1.0", "1.0.1"));
+        assert!(!version_lt("1.0.1", "1.0"));
+        // 前缀 v
+        assert!(version_lt("v1.0.0", "1.0.1"));
+        // 预发布后缀被忽略
+        assert!(!version_lt("1.0.0-beta", "1.0.0"));
+        // 畸形输入不 panic，按 0 处理
+        assert!(version_lt("", "1.0.0"));
+        assert!(!version_lt("1.0.0", ""));
+        assert!(version_lt("abc", "1.0.0"));
     }
 }

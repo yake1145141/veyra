@@ -69,6 +69,12 @@ pub enum Ctrl {
         /// 控制面协议版本
         #[serde(default)]
         proto: u16,
+        /// Client software version, e.g. "1.0.0".
+        ///
+        /// Used to force outdated clients to upgrade even when the
+        /// protocol version still matches.
+        #[serde(default)]
+        client_ver: String,
         device: String,
         name: String,
         net: String,
@@ -216,6 +222,7 @@ mod tests {
     fn 注册报文可序列化往返() {
         let m = Ctrl::Reg {
             proto: PROTO_VERSION,
+            client_ver: "1.0.0".into(),
             device: "VY-ABCD-EFGH".into(),
             name: "pc".into(),
             net: "net".into(),

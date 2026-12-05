@@ -859,6 +859,7 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
             let jr = build_join_request(&identity, &keys, net, veyra_core::identity::now_secs());
             let m = Ctrl::Reg {
                 proto: PROTO_VERSION,
+                client_ver: env!("CARGO_PKG_VERSION").to_string(),
                 device: dev_file.device.clone(),
                 name: dev_file.name.clone(),
                 net: net.to_string(),

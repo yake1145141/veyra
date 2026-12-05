@@ -156,6 +156,12 @@ pub enum Ctrl {
     Reg {
         #[serde(default)]
         proto: u16,
+        /// Client software version, e.g. "1.0.0".
+        ///
+        /// The server may require a minimum version and reject
+        /// older clients with upgrade_required.
+        #[serde(default)]
+        client_ver: String,
         device: String,
         name: String,
         net: String,

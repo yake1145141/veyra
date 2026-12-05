@@ -875,6 +875,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
             );
             let m = Ctrl::Reg {
                 proto: P::PROTO_VERSION,
+                client_ver: env!("CARGO_PKG_VERSION").to_string(),
                 device: identity.device_code(),
                 name: my_name.clone(),
                 net: cfg.net.clone(),
