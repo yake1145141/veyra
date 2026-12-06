@@ -22,9 +22,9 @@ class Prefs(ctx: Context) {
     /**
      * 服务器地址（host:port）。
      *
-     * 1.0.0 起**不再内置任何运营方服务器**：`VeyraCore.SUPERNODE` 为空字符串，
-     * 因此首次启动时这里返回空，界面必须提示用户填写自己的服务器。
-     * 用户可以随时改，不需要重新编译 APK。
+     * 内置了默认服务器 VeyraCore.SUPERNODE，但**只是默认值**：
+     * 用户改过之后就用用户的，不需要重新编译 APK。
+     * 用户清空时会回落到内置默认值。
      */
     var server: String
         get() = sp.getString("server", "").let {

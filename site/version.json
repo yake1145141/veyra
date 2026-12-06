@@ -26,8 +26,8 @@
     }
   },
   "android": {
-    "size": 6897111,
-    "sha256": "925c263675c563afcbe226f52a1a8ab0b8f41e48b5322d2daf01a52540d81381",
+    "size": 6960820,
+    "sha256": "dbe3f836d1315babaea961bbf08a2e5a488d3b2f200a8e6531ae71ff50ab5ec0",
     "url": "/download/veyra-android-1.0.0.apk"
   },
   "linux": {
