@@ -1,4 +1,4 @@
-﻿//! Veyra Android 核心（JNI）
+//! Veyra Android 核心（JNI）
 //!
 //! 复用桌面端的报文与加密实现（wire.rs / msgs.rs / identity.rs），
 //! 网卡改成 Android VpnService 提供的 TUN fd（L3 报文）。
@@ -203,6 +203,9 @@ impl Ctx {
         );
         let m = Ctrl::Reg {
             proto: PROTO_VERSION,
+            // 上报软件版本：服务端用 min_client_version 强制老客户端升级，
+            // 不上报会被判为「未知（过旧）」而拒绝连接。
+            client_ver: env!("CARGO_PKG_VERSION").to_string(),
             device: self.identity.device_code(),
             name: self.name.clone(),
             net: self.net.clone(),

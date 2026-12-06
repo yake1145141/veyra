@@ -1,4 +1,4 @@
-﻿package top.axzt.veyra
+package top.axzt.veyra
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -229,7 +229,9 @@ class MainActivity : AppCompatActivity() {
             3 -> AlertDialog.Builder(this)
                 .setTitle("关于 Veyra")
                 .setMessage(
-                    "Veyra 安卓客户端 1.0.0\n\n" +
+                    // 版本号从 gradle 的 versionName 读，不再硬编码——
+                    // 写死的话发版时很容易忘了改，界面就会一直显示旧版本。
+                    "Veyra 安卓客户端 ${BuildConfig.VERSION_NAME}\n\n" +
                         "· 与 Windows/Linux 端互通，同一网络名+密码即可组网\n" +
                         "· 数据面 ChaCha20-Poly1305 端到端加密，中继无法解密\n" +
                         "· 设备身份为 Ed25519 密钥，由 Android Keystore 保护\n" +
