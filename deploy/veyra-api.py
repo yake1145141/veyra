@@ -219,8 +219,23 @@ def _merge_state(a: dict, b: dict) -> dict:
 
     网络按 name 合并，取 updated_at 更新的那份；
     设备表并入，同一设备取较新的 last_seen。
+    对端端点按 (网络, 设备) 合并、取较新的 last_seen——
+    端点会随重连变化，必须让新的覆盖旧的。
     """
-    out = {"nets": {}, "ts": max(a.get("ts", 0), b.get("ts", 0))}
+    # ---- 对端端点 ----
+    peers: dict = {}
+    for src in (a, b):
+        for p in src.get("peers", []) or []:
+            key = (p.get("net", ""), p.get("device", ""))
+            if not key[0] or not key[1]:
+                continue
+            old = peers.get(key)
+            if not old or p.get("last_seen", 0) >= old.get("last_seen", 0):
+                peers[key] = p
+    now = int(time.time())
+    fresh = [p for p in peers.values() if now - p.get("last_seen", 0) <= 360]
+
+    out = {"nets": {}, "peers": fresh, "ts": max(a.get("ts", 0), b.get("ts", 0))}
     nets_a = a.get("nets", {}) or {}
     nets_b = b.get("nets", {}) or {}
     for name in set(nets_a) | set(nets_b):

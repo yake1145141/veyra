@@ -46,6 +46,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 启动即后台查一次推荐服务器（不让 UI 等待）
+        prefs.refreshGeoAsync()
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
 

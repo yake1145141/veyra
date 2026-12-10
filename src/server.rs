@@ -381,12 +381,76 @@ fn relay_fs(
     cnt.relayed.fetch_add(1, Ordering::Relaxed);
 }
 
+/// 从另一台服务器同步来的对端端点。
+///
+/// 跨服的两个客户端互相看不到对方服务器上的 peer 列表，
+/// 只有把端点也同步过来，客户端才有地址可以发起直连。
+#[derive(Clone)]
+struct FedPeer {
+    name: String,
+    vip: String,
+    addr: String,
+    last_seen: u64,
+}
+
+/// 联邦端点有效期（秒）。超过没刷新就丢弃，避免把已下线的地址发给客户端。
+const FED_PEER_TTL: u64 = 90;
+
+/// 给联邦端点分配一个不会和本地 id 冲突的编号。
+///
+/// 客户端用它做会话标识；向这个编号发中继包时本地找不到对应 peer 会被丢弃，
+/// 所以客户端必须走直连——这正是联邦端点要的效果。
+fn fed_peer_id(dev: &str) -> u32 {
+    let mut h: u32 = 2166136261;
+    for b in dev.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    0xF000_0000u32 | (h & 0x0FFF_FFFF)
+}
+
+/// 把联邦同步来的、本机没有的对端追加进下发列表。
+fn append_fed_peers(inner: &Inner, net: &str, me: u32, list: &mut Vec<PeerInfo>) {
+    let now = now_secs();
+    let my_ip = inner.peers.get(&me).and_then(|p| p.udp).map(|a| a.ip());
+    for ((fnet, dev), fp) in inner.fed_peers.iter() {
+        if fnet != net {
+            continue;
+        }
+        if now.saturating_sub(fp.last_seen) > FED_PEER_TTL {
+            continue;
+        }
+        if fp.addr.is_empty() || dev.is_empty() {
+            continue;
+        }
+        // 本地已经在线的设备以本地信息为准，不要重复下发
+        if inner.peers.values().any(|p| p.net == net && &p.device == dev) {
+            continue;
+        }
+        list.push(PeerInfo {
+            id: fed_peer_id(dev),
+            device: dev.clone(),
+            name: fp.name.chars().take(24).collect(),
+            vip: fp.vip.clone(),
+            addr: fp.addr.clone(),
+            tcp: String::new(),
+            mode: String::new(),
+            owner: false,
+            // 跨服端点不再带内网地址：跨公网时没意义，还会撑大报文
+            locals: Vec::new(),
+        });
+    }
+    let _ = my_ip;
+}
+
 struct Inner {
     nets: BTreeMap<String, Network>,
     peers: HashMap<u32, Peer>,
     next_id: u32,
     /// 全局 nonce 缓存，用于拒绝重放的注册请求
     nonces: NonceCache,
+    /// 另一台服务器同步来的对端端点，键是 (网络, 设备)
+    fed_peers: BTreeMap<(String, String), FedPeer>,
 }
 
 struct Counters {
@@ -556,7 +620,27 @@ fn fed_export(inner: &Shared) -> serde_json::Value {
             }),
         );
     }
-    serde_json::json!({ "ok": true, "count": g.nets.len(), "nets": nets })
+    // 在线对端的公开地址也一并导出：跨服的两个客户端要靠它才能直连
+    let now = now_secs();
+    let mut peers = Vec::new();
+    for p in g.peers.values() {
+        if let Some(a) = p.udp {
+            peers.push(serde_json::json!({
+                "net": p.net,
+                "device": p.device,
+                "name": p.name,
+                "vip": p.vip,
+                "addr": a.to_string(),
+                "last_seen": now,
+            }));
+        }
+    }
+    serde_json::json!({
+        "ok": true,
+        "count": g.nets.len(),
+        "nets": nets,
+        "peers": peers,
+    })
 }
 
 /// 把另一台服务器的网络状态合并进来。
@@ -710,6 +794,49 @@ fn fed_import(inner: &Shared, v: &serde_json::Value) -> serde_json::Value {
             }
         }
     }
+    // 接收对方同步来的对端端点
+    let mut added_peers = 0usize;
+    if let Some(ps) = v.get("peers").and_then(|x| x.as_array()) {
+        let now = now_secs();
+        for p in ps {
+            let Some(po) = p.as_object() else { continue };
+            let net = po.get("net").and_then(|x| x.as_str()).unwrap_or("");
+            let dev = po.get("device").and_then(|x| x.as_str()).unwrap_or("");
+            let addr = po.get("addr").and_then(|x| x.as_str()).unwrap_or("");
+            if net.is_empty() || dev.is_empty() || addr.is_empty() {
+                continue;
+            }
+            // 本机已有同名设备时以本地为准
+            if g.peers.values().any(|x| x.net == net && x.device == dev) {
+                continue;
+            }
+            let last_seen = po
+                .get("last_seen")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(now);
+            g.fed_peers.insert(
+                (net.to_string(), dev.to_string()),
+                FedPeer {
+                    name: po
+                        .get("name")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    vip: po
+                        .get("vip")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    addr: addr.to_string(),
+                    last_seen,
+                },
+            );
+            added_peers += 1;
+        }
+        // 清理长时间没刷新的端点，避免越积越多
+        let cutoff = now.saturating_sub(FED_PEER_TTL * 4);
+        g.fed_peers.retain(|_, x| x.last_seen >= cutoff);
+    }
     let total = g.nets.len();
     drop(g);
     serde_json::json!({
@@ -718,6 +845,7 @@ fn fed_import(inner: &Shared, v: &serde_json::Value) -> serde_json::Value {
         "merged_nets": merged_nets,
         "added_devices": added_devices,
         "skipped_legacy": skipped_legacy,
+        "added_peers": added_peers,
         "total_nets": total,
     })
 }
@@ -802,7 +930,7 @@ fn peers_of(inner: &Inner, net: &str, me: u32) -> Vec<PeerInfo> {
     // 我的公网 IP：只有同公网出口（同局域网/NAT 后）的对端才下发内网地址，
     // 否则报文会膨胀到超过 MTU 被分片丢弃
     let my_ip = inner.peers.get(&me).and_then(|p| p.udp).map(|a| a.ip());
-    inner
+    let mut list: Vec<PeerInfo> = inner
         .peers
         .values()
         .filter(|p| p.net == net && p.id != me)
@@ -823,7 +951,9 @@ fn peers_of(inner: &Inner, net: &str, me: u32) -> Vec<PeerInfo> {
                 _ => Vec::new(),
             },
         })
-        .collect()
+        .collect();
+    append_fed_peers(inner, net, me, &mut list);
+    list
 }
 
 pub fn run(cfg: Cfg) -> Result<()> {
@@ -837,6 +967,7 @@ pub fn run(cfg: Cfg) -> Result<()> {
         peers: HashMap::new(),
         next_id: 1,
         nonces: NonceCache::new(),
+        fed_peers: BTreeMap::new(),
     }));
 
     // 服务端长期身份：用于让客户端固定指纹、识别中间人。

@@ -15,6 +15,58 @@ use std::path::PathBuf;
 /// 因此这是**默认值而不是硬编码限制**。
 pub const DEFAULT_SERVER: &str = "38.175.202.200:7777";
 
+fn d_true() -> bool {
+    true
+}
+
+/// 询问官方接口，按出口 IP 返回推荐的服务器地址。
+///
+/// 用系统自带的 curl.exe（Win10 1803+ 起都有），避免为一次选址查询
+/// 引入 HTTP/TLS 依赖。任何失败都返回 None，由调用方回落到内置默认。
+pub fn recommend_server() -> Option<String> {
+    let out = std::process::Command::new("curl.exe")
+        .args([
+            "-sS",
+            "--max-time",
+            "4",
+            "-H",
+            "User-Agent: veyra-client",
+            "https://veyra.axzt.top/api/geo",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let body = String::from_utf8_lossy(&out.stdout);
+    let key = "\"recommended\"";
+    let i = body.find(key)?;
+    let rest = &body[i + key.len()..];
+    let colon = rest.find(':')?;
+    let rest = &rest[colon + 1..];
+    let start = rest.find('"')?;
+    let rest = &rest[start + 1..];
+    let end = rest.find('"')?;
+    let val = rest[..end].trim();
+    if val.is_empty() {
+        return None;
+    }
+    let (host, port) = val.rsplit_once(':')?;
+    if host.is_empty() || port.parse::<u16>().ok()? == 0 {
+        return None;
+    }
+    Some(val.to_string())
+}
+
+/// 是否需要自动选服。
+///
+/// 只有「开着自动」并且「用户没改过地址」时才为真：
+/// 用户填过自己的服务器（自建部署），就必须一直用他的。
+pub fn should_auto_pick(server: &str, auto: bool) -> bool {
+    auto && (server.trim().is_empty() || server.trim() == DEFAULT_SERVER)
+}
+
+
 /// 一个已保存的网络。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedNet {
@@ -100,6 +152,10 @@ pub struct Settings {
     /// 服务端被替换、或中间人换了一张证书时指纹会变，此时拒绝连接。
     #[serde(default)]
     pub server_fingerprint: String,
+    /// 是否按出口位置自动选择官方服务器。
+    /// 用户手填过地址（自建部署）时应为 false，绝不覆盖。
+    #[serde(default = "d_true")]
+    pub server_auto: bool,
     /// 是否允许前向保密握手。服务端不支持时自动降级。
     #[serde(default = "t")]
     pub forward_secrecy: bool,
@@ -123,6 +179,7 @@ impl Default for Settings {
             // 内置默认服务器。用户可在「设置 → 服务器」里改成任何自建地址，
             // 这是默认值而不是唯一选项。
             server: DEFAULT_SERVER.into(),
+            server_auto: true,
             backup_servers: Vec::new(),
             udp_port: 0,
             tcp_fallback: true,

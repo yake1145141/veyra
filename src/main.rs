@@ -31,6 +31,8 @@ mod wire;
 /// 这是**默认值，不是唯一选项**：用户可以用 `--supernode` / `--server` /
 /// `VEYRA_SERVER` / 配置文件覆盖它；自托管部署方也可以直接改这一行。
 /// 客户端不会把地址写死到无法修改。
+mod geo;
+
 const DEFAULT_SUP: &str = "38.175.202.200:7777";
 
 /// 示例地址，仅用于错误提示与文档。
@@ -432,9 +434,18 @@ fn main() -> Result<()> {
         Cmd::Join { network, password, name, supernode, tap, port, l2, tcp, foreground, slot, config } => {
             // 命令行/环境变量给出的地址（可能为空：此时要靠 --config 提供）
             let cli_supernode = supernode.or(global_server);
-            let supernode = cli_supernode
-                .clone()
-                .unwrap_or_else(|| DEFAULT_SUP.to_string());
+            // 没有显式指定服务器时，按出口 IP 选国内/海外官方节点。
+            // 只有「命令行、环境变量、配置文件都没给」才自动选——
+            // 自建服务端一律以用户配置为准，绝不偷偷改地址。
+            let supernode = cli_supernode.clone().unwrap_or_else(|| {
+                if config.is_none() {
+                    if let Some(auto) = geo::recommend() {
+                        println!("[sup] 已按出口位置自动选择服务器：{auto}");
+                        return auto;
+                    }
+                }
+                DEFAULT_SUP.to_string()
+            });
             // 只有既没命令行、也没配置文件时才报错
             if supernode.trim().is_empty() && config.is_none() {
                 anyhow::bail!(

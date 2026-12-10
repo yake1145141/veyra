@@ -204,7 +204,17 @@ pub async fn connect(
     let sup = server
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| settings.server.trim().to_string());
+        .unwrap_or_else(|| {
+            // 没显式给地址时，按出口位置选官方节点；
+            // 但用户自己配过服务器（自建部署）就绝不改动。
+            if crate::config::should_auto_pick(&settings.server, settings.server_auto) {
+                if let Some(auto) = crate::config::recommend_server() {
+                    eprintln!("[sup] 已按出口位置自动选择服务器：{auto}");
+                    return auto;
+                }
+            }
+            settings.server.trim().to_string()
+        });
     if sup.is_empty() {
         return Err("尚未配置服务器地址，请先在「设置 → 服务器」中填写".into());
     }

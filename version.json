@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "protocol": 2,
   "released": "2026-12-04",
   "notes": "1.0.0 正式版：完全开源、可自建服务端、客户端可改服务器地址、指标接口不再默认暴露公网、TCP 监听跟随配置。密钥派生改为 Argon2id + HKDF，设备身份改为 Ed25519 签名注册。",
@@ -14,12 +14,12 @@
       "installer": {
         "size": 2173316,
         "sha256": "d68f043a04d85674ca23a7991740fc27f54d8992ebd50ffc551e1030d35f6080",
-        "url": "/download/Veyra_1.0.0_x64-setup.exe",
+        "url": "/download/Veyra_1.1.0_x64-setup.exe",
         "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时（Win11 自带，Win10 多数已随 Edge 安装）"
       },
       "portable": {
-        "size": 6058496,
-        "sha256": "d9b21016859211dc10e1608a0b0079417f00418e6b2b472c03b943f12353fe24",
+        "size": 6061568,
+        "sha256": "6016a87e06ed26949c70286e6cb937af423c7a91987459720be815b788bb82c1",
         "url": "/download/veyra-win-x64.exe",
         "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放在同一目录"
       }
@@ -28,17 +28,17 @@
   "android": {
     "size": 6960820,
     "sha256": "dbe3f836d1315babaea961bbf08a2e5a488d3b2f200a8e6531ae71ff50ab5ec0",
-    "url": "/download/veyra-android-1.0.0.apk"
+    "url": "/download/veyra-android-1.1.0.apk"
   },
   "linux": {
     "amd64": {
-      "size": 2136352,
-      "sha256": "afc30d78a1bfea4097092515e0f1c6d5ad4d424f2e031b328264ecd3b75220ac",
+      "size": 2194352,
+      "sha256": "934356fad3b7fdcb89ae75785afbf785543579947b45129000d227659c810524",
       "url": "/download/veyra-linux-amd64"
     },
     "arm64": {
-      "size": 1747464,
-      "sha256": "b0112218123a14df2b6da0591f16b6ef73ef278b84439f828236167f44ac8282",
+      "size": 1790456,
+      "sha256": "65936f309a8c498ebf96ae35f27d054c41341673a4592ac6eb9153fce7210ce3",
       "url": "/download/veyra-linux-arm64"
     },
     "_comment": "musl 静态链接，不依赖目标机 glibc 版本"
@@ -53,5 +53,6 @@
     "server_auth": "Ed25519 指纹固定（TOFU）",
     "forward_secrecy": "X25519 + HKDF 会话密钥",
     "data_plane": "ChaCha20-Poly1305"
-  }
+  },
+  "channel": "stable"
 }
