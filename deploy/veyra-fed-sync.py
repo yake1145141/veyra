@@ -113,8 +113,12 @@ def main() -> None:
         try:
             exp = admin_call(admin, {"cmd": "fed_export"})
             if "nets" in exp:
-                body = json.dumps({"ts": ts, "nets": exp["nets"]},
-                                  ensure_ascii=False).encode()
+                body = json.dumps({
+                    "ts": ts,
+                    "nets": exp["nets"],
+                    # 端点也必须一起推，否则对方拿不到地址，跨服连不上
+                    "peers": exp.get("peers") or [],
+                }, ensure_ascii=False).encode()
                 code, resp = http("POST", f"{api}/api/fed/push", token, body)
                 if code == 200:
                     if last_push_ok is not True:
@@ -141,13 +145,18 @@ def main() -> None:
         try:
             code, state = http("GET", f"{api}/api/fed/pull", token)
             if code == 200 and isinstance(state.get("nets"), dict):
-                res = admin_call(admin, {"cmd": "fed_import", "nets": state["nets"]})
+                res = admin_call(admin, {
+                    "cmd": "fed_import",
+                    "nets": state["nets"],
+                    "peers": state.get("peers") or [],
+                })
                 if res.get("ok"):
                     added = res.get("added_nets", 0)
                     added_dev = res.get("added_devices", 0)
                     # 只在真的有新增时打印，避免每 5 秒刷屏
-                    if added or added_dev:
-                        log(f"合并：新增 {added} 个网络 / {added_dev} 个设备，"
+                    added_peer = res.get("added_peers", 0)
+                    if added or added_dev or added_peer:
+                        log(f"合并：新增 {added} 个网络 / {added_dev} 个设备 / {added_peer} 个端点，"
                             f"本机共 {res.get('total_nets', '?')} 个网络")
                     if last_pull_ok is not True:
                         log(f"拉取恢复正常（远端 {len(state['nets'])} 个网络）")
