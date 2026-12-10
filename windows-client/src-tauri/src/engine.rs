@@ -777,6 +777,14 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
             }
         },
     };
+    // 桥接模式下地址要配到共享网卡上，掩码用大一统的 /10
+    let active_adapter: String = if bridge_port.is_some() {
+        std::env::var("VEYRA_LAN_ADAPTER").unwrap_or_else(|_| "VeyraLan".to_string())
+    } else {
+        cfg.adapter.clone()
+    };
+    let vip_mask: &str = if bridge_port.is_some() { "255.192.0.0" } else { "255.255.255.0" };
+
     log_line(&format!("[{}] 网卡已创建", cfg.net));
     if let Ok(mut g) = snap.lock() {
         g.adapter_name = cfg.adapter.clone();
@@ -1138,7 +1146,7 @@ let fatal = is_fatal_server_error(&e);
                                     "ip",
                                     "set",
                                     "address",
-                                    &format!("name={}", cfg.adapter),
+                                    &format!("name={}", active_adapter),
                                     "static",
                                     &my_vip,
                                     "255.255.255.0",
@@ -1157,10 +1165,10 @@ let fatal = is_fatal_server_error(&e);
                                         "ip",
                                         "set",
                                         "address",
-                                        &format!("name={}", cfg.adapter),
+                                        &format!("name={}", active_adapter),
                                         "static",
                                         &my_vip,
-                                        "255.255.255.0",
+                                        vip_mask,
                                     ]);
                                     let (c2code, c2out) = run_capture(&mut c2);
                                     log_line(&format!(
