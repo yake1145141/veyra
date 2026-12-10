@@ -28,9 +28,60 @@ class Prefs(ctx: Context) {
      */
     var server: String
         get() = sp.getString("server", "").let {
-            if (it.isNullOrEmpty()) VeyraCore.SUPERNODE else it
+            val stored = if (it.isNullOrEmpty()) VeyraCore.SUPERNODE else it
+            // 自动选服只覆盖「内置默认」这一层；用户填过的地址照用
+            if (wantsAutoPick()) geoRecommended ?: stored else stored
         }
         set(v) = sp.edit().putString("server", v.trim()).apply()
+
+    /**
+     * 按出口位置自动选择官方服务器。
+     *
+     * 规则与桌面端一致：**用户自己填过地址就永远用他的**（自建部署），
+     * 只有仍是内置默认时才去问官方接口。失败就保持原样，不能因此连不上。
+     */
+    var serverAuto: Boolean
+        get() = sp.getBoolean("server_auto", true)
+        set(v) = sp.edit().putBoolean("server_auto", v).apply()
+
+    /** 后台查到并缓存的推荐地址（仅本次进程有效，不落盘） */
+    @Volatile
+    private var geoRecommended: String? = null
+
+    /** 是否该走自动选服 */
+    fun wantsAutoPick(): Boolean {
+        if (!serverAuto) return false
+        val cur = sp.getString("server", "").orEmpty().trim()
+        return cur.isEmpty() || cur == VeyraCore.SUPERNODE
+    }
+
+    /**
+     * 后台查一次推荐地址。必须在非主线程调用（内部自己开线程）。
+     *
+     * 用 HttpURLConnection 而非第三方库：只要一次 GET，不值得加依赖。
+     */
+    fun refreshGeoAsync() {
+        if (!wantsAutoPick()) return
+        Thread {
+            try {
+                val conn = java.net.URL("https://veyra.axzt.top/api/geo")
+                    .openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 4000
+                conn.readTimeout = 4000
+                conn.setRequestProperty("User-Agent", "veyra-android")
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val m = Regex("\"recommended\"\\s*:\\s*\"([^\"]+)\"").find(body)
+                val v = m?.groupValues?.get(1)?.trim()
+                if (!v.isNullOrEmpty() && v.contains(":")) {
+                    geoRecommended = v
+                }
+            } catch (_: Throwable) {
+                // 查不到就用原有地址，不影响连接
+            }
+        }.start()
+    }
+
 
     /** 是否仍是内置默认服务器（用于「恢复默认」按钮的可用性判断） */
     val isDefaultServer: Boolean
