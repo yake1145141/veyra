@@ -18,8 +18,8 @@
         "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时（Win11 自带，Win10 多数已随 Edge 安装）"
       },
       "portable": {
-        "size": 6061568,
-        "sha256": "dd8e4f355d3f6069798eb554352766b269de5c9a80f4c4a76b8eb9c4c8fbd587",
+        "size": 6062080,
+        "sha256": "4f1ad2c85706f29834e1dd7713eb54a1e080a52bdcbf98ccf9a6c35e625027da",
         "url": "/download/veyra-win-x64.exe",
         "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放在同一目录"
       }

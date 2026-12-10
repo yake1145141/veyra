@@ -16,6 +16,19 @@ use std::path::PathBuf;
 /// 内置服务器：随编译版本变化。
 ///
 /// 海外版与国内版是两个独立产品，各连自己的服务器，互不互通。
+/// 另一个版本的内置服务器。
+///
+/// 用来识别「配置文件里存的是另一版的内置地址」这种情况：
+/// 用户从海外版换装国内版时，配置里仍是海外的内置地址，
+/// 不纠正就会表现为「装了国内版却连海外」。
+pub fn other_default_server() -> &'static str {
+    if matches!(option_env!("VEYRA_EDITION"), Some("cn")) {
+        "38.175.202.200:7777"
+    } else {
+        "150.242.246.20:7777"
+    }
+}
+
 pub fn default_server() -> &'static str {
     if matches!(option_env!("VEYRA_EDITION"), Some("cn")) {
         "150.242.246.20:7777"
@@ -257,6 +270,14 @@ impl Settings {
         match serde_json::from_str::<Settings>(&text) {
             Ok(mut s) => {
                 s.normalize();
+                // 换装另一版本时，配置里可能还留着对方的内置地址。
+                // 那只说明用户当初没手填过，应当改成当前版本的内置服务器，
+                // 同时清掉属于另一台服务器的指纹。
+                if s.server.trim() == other_default_server() {
+                    s.server = default_server().to_string();
+                    s.server_fingerprint.clear();
+                    s.server_fingerprint_addr.clear();
+                }
                 s
             }
             Err(_) => {
