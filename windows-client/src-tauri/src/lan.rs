@@ -33,6 +33,47 @@ pub const MSG_FROM_MEMBER: u8 = 0x02;
 pub const MSG_TO_MEMBER: u8 = 0x03;
 pub const MSG_SET_VIP: u8 = 0x04;
 
+// ---------------------------------------------------------------- 观测计数
+//
+// 排查延迟/丢包时必须知道帧卡在哪一段，否则只能盲改。
+// 四个计数分别对应数据面的四个关口。
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static C_TUN_IN: AtomicU64 = AtomicU64::new(0);   // 从网卡读到的帧
+static C_TUN_FWD: AtomicU64 = AtomicU64::new(0);  // 分派并写给成员的帧
+static C_MEM_IN: AtomicU64 = AtomicU64::new(0);   // 成员交上来的帧
+static C_TUN_OUT: AtomicU64 = AtomicU64::new(0);  // 写回网卡的帧
+
+struct Stats;
+impl Drop for Stats {
+    fn drop(&mut self) {}
+}
+
+fn spawn_stats() {
+    std::thread::spawn(|| {
+        let mut last = (0u64, 0u64, 0u64, 0u64);
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let cur = (
+                C_TUN_IN.load(Ordering::Relaxed),
+                C_TUN_FWD.load(Ordering::Relaxed),
+                C_MEM_IN.load(Ordering::Relaxed),
+                C_TUN_OUT.load(Ordering::Relaxed),
+            );
+            println!(
+                "[stat] 5s 内: 网卡入 {} 转发 {} 成员入 {} 写回网卡 {}",
+                cur.0 - last.0,
+                cur.1 - last.1,
+                cur.2 - last.2,
+                cur.3 - last.3
+            );
+            last = cur;
+        }
+    });
+}
+
+
+
 pub struct LanCfg {
     /// 本地监听端口，成员连 127.0.0.1:port
     pub port: u16,
@@ -111,6 +152,7 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
     }
     println!("[lan] 单网卡 {} 已就绪（所有网络共用）", cfg.adapter);
 
+    spawn_stats();
     let listener = TcpListener::bind(("127.0.0.1", cfg.port))
         .with_context(|| format!("监听 127.0.0.1:{} 失败", cfg.port))?;
     listener.set_nonblocking(true)?;
@@ -180,6 +222,7 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
                             }
                             if msg.first() == Some(&MSG_FROM_MEMBER) && msg.len() > 1 {
                                 // 成员解出来的帧：交给主循环写进网卡
+                                C_MEM_IN.fetch_add(1, Ordering::Relaxed);
                                 if tx2.send(msg[1..].to_vec()).is_err() {
                                     return;
                                 }
@@ -218,6 +261,9 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
     // 主循环：网卡 -> 成员
     loop {
         let frames = tun.recv_batch(50);
+        if !frames.is_empty() {
+            C_TUN_IN.fetch_add(frames.len() as u64, Ordering::Relaxed);
+        }
         if frames.is_empty() {
             continue;
         }
@@ -238,13 +284,17 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
             if let Ok(mv) = members.lock() {
                 for m in mv.iter().filter(|m| targets.contains(&m.net)) {
                     if let Ok(mut w) = m.stream.lock() {
-                        let _ = w.write_all(&packet);
+                        if w.write_all(&packet).is_ok() {
+                            C_TUN_FWD.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
             }
             // 成员 -> 网卡：只从通道取，不去碰成员的流
             while let Ok(frame) = rx_tun.try_recv() {
-                let _ = tun.send(&frame);
+                if tun.send(&frame) {
+                    C_TUN_OUT.fetch_add(1, Ordering::Relaxed);
+                }
             }
         }
     }
