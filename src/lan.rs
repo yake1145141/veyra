@@ -97,7 +97,10 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
     let _ = std::fs::remove_file(&cfg.socket);
     let sock = UnixDatagram::bind(&cfg.socket)
         .with_context(|| format!("绑定汇聚套接字 {} 失败", cfg.socket))?;
-    sock.set_nonblocking(false)?;
+    // 必须非阻塞：主循环靠 WouldBlock 退出排空循环。
+    // 设成阻塞的话，处理完第一条消息后第二次 recv_from 会永久阻塞，
+    // 整个汇聚停摆——两个方向都断。
+    sock.set_nonblocking(true)?;
     println!("[lan] 汇聚套接字 {}", cfg.socket);
 
     let mut dev = tap::TapDevice::open(&cfg.tap, tap::Mode::L3)?;
@@ -213,7 +216,11 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
                                     );
                                 }
                             }
-                            let _ = dev.send_frame(frame);
+                            // 交付失败必须可见：之前是 let _ 吞掉，
+                            // 导致「引擎说交付了、网卡上却什么都没抓到」而无从排查
+                            if let Err(e) = dev.send_frame(frame) {
+                                eprintln!("[lan] 写网卡失败: {e}");
+                            }
                         }
                     }
                     Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => break,
