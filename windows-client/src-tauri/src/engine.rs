@@ -1070,7 +1070,7 @@ let fatal = is_fatal_server_error(&e);
                                     &format!("name={}", cfg.adapter),
                                     "static",
                                     &my_vip,
-                                    "255.192.0.0",
+                                    "255.255.255.0",
                                 ]);
                                 let (code, out) = run_capture(&mut c);
                                 log_line(&format!(
@@ -1089,7 +1089,7 @@ let fatal = is_fatal_server_error(&e);
                                         &format!("name={}", cfg.adapter),
                                         "static",
                                         &my_vip,
-                                        "255.192.0.0",
+                                        "255.255.255.0",
                                     ]);
                                     let (c2code, c2out) = run_capture(&mut c2);
                                     log_line(&format!(

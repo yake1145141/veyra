@@ -1094,7 +1094,7 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                             if let Some(v) = your_vip {
                                 if my_vip.is_empty() {
                                     my_vip = v;
-                                    let _ = tap::add_addr(&dev.name, &format!("{my_vip}/10"));
+                                    let _ = tap::add_addr(&dev.name, &format!("{my_vip}/24"));
                                     println!("[tap] 虚拟 IP {my_vip}");
                                 }
                             }
