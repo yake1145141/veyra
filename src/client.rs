@@ -142,13 +142,6 @@ fn client_cfg_path() -> String {
 
 /// 私钥文件路径：与 device.json 同目录，但单独存放。
 fn identity_key_path() -> String {
-    // 多实例/多设备测试：身份私钥路径跟随 VEYRA_DEVICE_FILE 一起变，
-    // 否则两个实例会派生同一个设备码（设备码来自公钥，不是设备文件）
-    if let Ok(p) = std::env::var("VEYRA_DEVICE_FILE") {
-        if !p.trim().is_empty() {
-            return format!("{}.identity", p.trim());
-        }
-    }
     let d = device_path();
     let dir = std::path::Path::new(&d)
         .parent()
@@ -697,88 +690,16 @@ fn fs_on_confirm(
     true
 }
 
-
-/// 帧收发端：直连网卡，或接入汇聚进程共享的那张网卡。
-///
-/// 大局域网只有一张网卡，多个网络进程通过 Unix 数据报接入同一个汇聚进程。
-/// 对上层来说两者接口一致，所以注册、加密、打洞逻辑完全不用改。
-#[cfg(unix)]
-enum Sink {
-    Tap(tap::TapDevice),
-    Bridge(crate::lan::Bridge),
-}
-
-#[cfg(unix)]
-impl Sink {
-    fn send_frame(&mut self, frame: &[u8]) -> Result<()> {
-        match self {
-            Sink::Tap(d) => d.send_frame(frame).map_err(Into::into),
-            Sink::Bridge(b) => b.send_frame(frame).map_err(Into::into),
-        }
-    }
-    fn recv_frame(&mut self, buf: &mut [u8]) -> Result<usize> {
-        match self {
-            Sink::Tap(d) => d.recv_frame(buf).map_err(Into::into),
-            Sink::Bridge(b) => b.recv_frame(buf).map_err(Into::into),
-        }
-    }
-    fn fd(&self) -> i32 {
-        match self {
-            Sink::Tap(d) => d.fd(),
-            Sink::Bridge(b) => b.fd(),
-        }
-    }
-    fn is_l3(&self) -> bool {
-        match self {
-            Sink::Tap(d) => d.mode == tap::Mode::L3,
-            Sink::Bridge(_) => true,
-        }
-    }
-    fn name(&self) -> &str {
-        match self {
-            Sink::Tap(d) => &d.name,
-            Sink::Bridge(b) => b.tap_name(),
-        }
-    }
-    /// 掩码前缀：独占网卡按网络划 /24；共享网卡用大一统的 /10
-    /// 设置底层是否非阻塞。桥接端本就非阻塞，只有独占网卡需要。
-    fn set_nonblocking(&self, on: bool) -> Result<()> {
-        match self {
-            Sink::Tap(d) => d.set_nonblocking(on),
-            Sink::Bridge(_) => Ok(()),
-        }
-    }
-    fn prefix(&self) -> u8 {
-        match self {
-            Sink::Tap(_) => 24,
-            Sink::Bridge(_) => 10,
-        }
-    }
-}
-
 pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool) -> Result<()> {
     let dev_file = load_device();
     let identity = load_identity();
 
     let mode = cfg.tap_mode();
-    // 设了 VEYRA_LAN_SOCK 就接入汇聚进程，与其它网络共用一张网卡；
-    // 否则保持原来的独占网卡行为，向后兼容。
-    let mut dev = match std::env::var("VEYRA_LAN_SOCK") {
-        Ok(sock) if !sock.trim().is_empty() => {
-            let b = crate::lan::Bridge::connect(std::path::Path::new(sock.trim()), net)?;
-            Sink::Bridge(b)
-        }
-        _ => Sink::Tap(tap::TapDevice::open(&cfg.node.tap, mode)?),
-    };
+    let mut dev = tap::TapDevice::open(&cfg.node.tap, mode)?;
     let mtu = cfg.node.mtu;
-    if let Sink::Tap(_) = dev {
-        tap::up(dev.name(), mtu)?;
-        // 必须非阻塞：主循环用 poll 同时等「网卡」与「UDP」，
-        // 网卡若是阻塞读，进程会卡在等网卡上，永远处理不到服务端的回复，
-        // 表现就是「KDF 完成后拿不到虚拟 IP」。
-        dev.set_nonblocking(true)?;
-        println!("[tap] {} ({:?}) 已起 mtu={}", dev.name(), mode, mtu);
-    }
+    tap::up(&dev.name, mtu)?;
+    dev.set_nonblocking(true)?;
+    println!("[tap] {} ({:?}) 已起 mtu={}", dev.name, mode, mtu);
 
     let udp = UdpSocket::bind(("0.0.0.0", cfg.node.port))?;
     udp.set_nonblocking(true)?;
@@ -1046,7 +967,7 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                             if let Some(owner) = peers.values().find(|p| p.vip == tip_str) {
                                 let reply_mac = wire::synthetic_mac(owner.id);
                                 let my_mac =
-                                    wire::iface_mac(dev.name()).unwrap_or([2, 0, 0, 0, 0, 1]);
+                                    wire::iface_mac(&dev.name).unwrap_or([2, 0, 0, 0, 0, 1]);
                                 let reply = wire::arp_reply(
                                     my_mac, reply_mac, tip, smac, _sip,
                                 );
@@ -1173,24 +1094,8 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                             if let Some(v) = your_vip {
                                 if my_vip.is_empty() {
                                     my_vip = v;
-                                    let _ = tap::add_addr(dev.name(), &format!("{my_vip}/{}", dev.prefix()));
-                                    // 告诉汇聚进程我是谁，否则它无法把单播路由到我
-                                    if let Sink::Bridge(b) = &dev {
-                                        let _ = b.set_vip(&my_vip);
-                                    }
+                                    let _ = tap::add_addr(&dev.name, &format!("{my_vip}/10"));
                                     println!("[tap] 虚拟 IP {my_vip}");
-                                }
-                            }
-                            // 把本网络里所有对端的虚拟地址也报给汇聚进程：
-                            // 只报自己的话，汇聚只知道本机成员，发往远端设备的
-                            // 帧会被当成未知单播丢弃，跨主机就不通。
-                            if let Sink::Bridge(b) = &dev {
-                                let vips: Vec<String> =
-                                    list.iter().map(|pi| pi.vip.clone()).collect();
-                                if vips_changed(&vips) {
-                                    for v in vips.iter().filter(|v| !v.is_empty()) {
-                                        let _ = b.set_vip(v);
-                                    }
                                 }
                             }
                             my_id = your_id;
@@ -1385,31 +1290,8 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
     }
 }
 
-
-/// 对端 VIP 集合不变时不重复上报。
-///
-/// 服务端每约 2 秒下发一次对端列表，若每次都把整份地址表重报给汇聚进程，
-/// 汇聚每收一条都要查表、加锁、打日志——这正是吞吐周期性抖动的来源。
-fn vips_changed(vips: &[String]) -> bool {
-    use std::sync::{Mutex, OnceLock};
-    static LAST: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-    let m = LAST.get_or_init(|| Mutex::new(Vec::new()));
-    let mut cur: Vec<String> = vips.iter().filter(|v| !v.is_empty()).cloned().collect();
-    cur.sort();
-    cur.dedup();
-    let mut g = match m.lock() {
-        Ok(g) => g,
-        Err(_) => return true,
-    };
-    if *g == cur {
-        return false;
-    }
-    *g = cur;
-    true
-}
-
-fn deliver(dev: &mut Sink, mac_table: &mut HashMap<[u8; 6], u32>, f: &wire::Frame) {
-    if dev.is_l3() {
+fn deliver(dev: &mut tap::TapDevice, mac_table: &mut HashMap<[u8; 6], u32>, f: &wire::Frame) {
+    if dev.mode == tap::Mode::L3 {
         if f.kind == wire::KIND_DATA_L3 {
             let _ = dev.send_frame(&f.body);
         } else if let Some(ip) = wire::eth_to_ip(&f.body) {
@@ -1419,7 +1301,7 @@ fn deliver(dev: &mut Sink, mac_table: &mut HashMap<[u8; 6], u32>, f: &wire::Fram
     }
     if f.kind == wire::KIND_DATA_L3 {
         let mac = wire::synthetic_mac(f.src);
-        let my = wire::iface_mac(dev.name()).unwrap_or([2, 0, 0, 0, 0, 1]);
+        let my = wire::iface_mac(&dev.name).unwrap_or([2, 0, 0, 0, 0, 1]);
         let _ = dev.send_frame(&wire::ip_to_eth(&f.body, mac, my));
         return;
     }

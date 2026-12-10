@@ -19,11 +19,6 @@ class Prefs(ctx: Context) {
         get() = sp.getString("pass", "") ?: ""
         set(v) = sp.edit().putString("pass", v).apply()
 
-    /** 多网络规格："网络名:密码;网络名:密码"。空表示走单网络。 */
-    var netsSpec: String
-        get() = sp.getString("netsSpec", "") ?: ""
-        set(v) = sp.edit().putString("netsSpec", v).apply()
-
     /**
      * 服务器地址（host:port）。
      *

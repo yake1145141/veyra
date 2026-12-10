@@ -26,26 +26,6 @@ fn hidden(mut cmd: std::process::Command) -> std::process::Command {
 }
 
 /// 本机架构在清单里的键。
-
-/// 按发行版选择清单分支。
-///
-/// 国内版与海外版是两套独立产品（连接不同服务器、互不互通），
-/// 产物不能混用：国内版客户端绝不能自动下载到海外版二进制。
-/// 清单里 editions.cn / editions.intl 各自列出产物；
-/// 老客户端不认识 editions，回落到顶层（等价于海外版）。
-fn edition_tag() -> &'static str {
-    match option_env!("VEYRA_EDITION") {
-        Some("cn") => "cn",
-        _ => "intl",
-    }
-}
-
-fn root_for_edition(m: &serde_json::Value) -> Option<&serde_json::Value> {
-    m.get("editions")
-        .and_then(|e| e.get(edition_tag()))
-        .or(Some(m))
-}
-
 pub fn arch() -> &'static str {
     if cfg!(target_pointer_width = "32") {
         "x86"
@@ -198,7 +178,7 @@ pub fn check() -> UpdateInfo {
         .unwrap_or("")
         .to_string();
 
-    let entry = root_for_edition(&m).and_then(|r| r.get("windows")).and_then(|x| x.get(arch()));
+    let entry = m.get("windows").and_then(|x| x.get(arch()));
     let rel = entry
         .and_then(|e| e.get("url"))
         .and_then(|u| u.as_str())

@@ -32,42 +32,24 @@ class PeerAdapter(
 
     private val items = ArrayList<Row>()
 
-    /**
-     * 按网络分组渲染。
-     *
-     * 多网络共用一张网卡、一个快照，所以 snap.net 是用逗号拼接的网络名列表，
-     * 每个成员带自己的 net 字段。这里按 net 分组，各网络单独一个标题，
-     * 避免把「所有网络的成员」算到最后一个网络名下（会显示成 N 人在线但实际不是）。
-     */
     fun submit(snap: Snapshot) {
         val now = ArrayList<Row>()
-        // 分组来源 = 已配置的网络 ∪ 成员自带的网络名。
-        // 不能只看 snap.net：那个字段会被每个网络的循环各自覆盖，
-        // 最终只剩最后一个网络名，其它网络的成员就会整组丢失。
-        val configured = snap.net.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        val groups = LinkedHashSet<String>()
-        groups.addAll(configured)
-        for (p in snap.peers) if (p.net.isNotEmpty()) groups.add(p.net)
-        if (groups.isEmpty() && snap.net.isNotEmpty()) groups.add(snap.net)
-        if (groups.any { it.isNotEmpty() } || snap.peers.isNotEmpty()) {
-            for (name in groups) {
-                val mine = snap.peers.filter { (it.net.ifEmpty { configured.firstOrNull() ?: snap.net }) == name }
-                now.add(
-                    Row.Header(
-                        net = name,
-                        myVip = snap.myVip,
-                        count = mine.size,
-                        owner = snap.owner,
-                        banned = snap.banned.size,
-                        err = snap.err
-                    )
+        if (snap.net.isNotEmpty() || snap.peers.isNotEmpty()) {
+            now.add(
+                Row.Header(
+                    net = snap.net,
+                    myVip = snap.myVip,
+                    count = snap.peers.size,
+                    owner = snap.owner,
+                    banned = snap.banned.size,
+                    err = snap.err
                 )
-                val sorted = mine.sortedBy {
-                    it.vip.substringAfterLast('.').toIntOrNull() ?: 999
-                }
-                for (p in sorted) {
-                    now.add(Row.Member(p, p.device == snap.myDevice, snap.owner))
-                }
+            )
+            val sorted = snap.peers.sortedBy {
+                it.vip.substringAfterLast('.').toIntOrNull() ?: 999
+            }
+            for (p in sorted) {
+                now.add(Row.Member(p, p.device == snap.myDevice, snap.owner))
             }
             for (d in snap.banned) now.add(Row.Banned(d))
         }

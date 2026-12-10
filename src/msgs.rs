@@ -29,9 +29,6 @@ pub struct PeerInfo {
     /// 设备码（由设备公钥派生，展示用）
     pub device: String,
     pub name: String,
-    // 1.1.x 服务端不返回该字段，缺省会带动整条 Peers 回复解析失败，
-    // 客户端就会静默忽略、永远拿不到虚拟 IP。
-    #[serde(default)]
     pub vip: String,
     pub addr: String,
     #[serde(default)]

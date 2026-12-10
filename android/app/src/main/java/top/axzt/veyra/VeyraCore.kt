@@ -14,10 +14,10 @@ object VeyraCore {
      * 这是**默认值而不是唯一选项**：用户可以在「服务器设置」里改成任何
      * 自建地址，不需要重新编译 APK。留空则首次启动时提示用户填写。
      */
-    const val SUPERNODE = "38.175.202.200:7777"
+    const val SUPERNODE = "150.242.246.20:7777"
 
     /** 输入框提示文案用的示例地址。 */
-    const val SUPERNODE_EXAMPLE = "38.175.202.200:7777"
+    const val SUPERNODE_EXAMPLE = "150.242.246.20:7777"
 
     init {
         System.loadLibrary("veyra_core")
@@ -29,14 +29,6 @@ object VeyraCore {
         device: String,
         name: String,
         supernode: String
-    ): Boolean
-
-    /** 同时加入多个网络，共用一个 tun。specs 形如 "网络名:密码;网络名:密码" */
-    external fun nativeStartMulti(
-        specs: String,
-        device: String,
-        name: String,
-        supernode: String,
     ): Boolean
 
     external fun nativeStop()
@@ -58,7 +50,6 @@ object VeyraCore {
 }
 
 data class PeerView(
-    val net: String = "",
     val id: Int = 0,
     val device: String = "",
     val name: String = "",
@@ -93,7 +84,6 @@ data class Snapshot(
                     val p = arr.optJSONObject(i) ?: continue
                     peers.add(
                         PeerView(
-                            net = p.optString("net", ""),
                             id = p.optInt("id"),
                             device = p.optString("device"),
                             name = p.optString("name"),
