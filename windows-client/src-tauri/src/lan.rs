@@ -217,11 +217,16 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
 
     // 主循环：网卡 -> 成员
     loop {
-        // 网卡 -> 成员
-        for frame in tun.recv_batch(50) {
-            let targets = match sw.lock() {
-                Ok(g) => g.fanout(&frame),
-                Err(_) => continue,
+        let frames = tun.recv_batch(50);
+        if frames.is_empty() {
+            continue;
+        }
+        for frame in frames {
+            let targets = {
+                match sw.lock() {
+                    Ok(g) => g.fanout(&frame),
+                    Err(_) => continue,
+                }
             };
             if targets.is_empty() {
                 continue;
@@ -237,12 +242,10 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
                     }
                 }
             }
-        }
-        // 成员 -> 网卡：必须每轮都排空。
-        // 之前放在「有网卡帧」分支里，没有上行流量时下行帧要等到
-        // 下一次上行才写进网卡，表现为 RTT 忽高忽低。
-        while let Ok(frame) = rx_tun.try_recv() {
-            let _ = tun.send(&frame);
+            // 成员 -> 网卡：只从通道取，不去碰成员的流
+            while let Ok(frame) = rx_tun.try_recv() {
+                let _ = tun.send(&frame);
+            }
         }
     }
 }
