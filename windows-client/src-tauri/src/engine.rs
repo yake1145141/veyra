@@ -1182,6 +1182,17 @@ let fatal = is_fatal_server_error(&e);
                         my_id = your_id;
                         owner = o;
                         sync_peers(&mut peers, &list);
+                    // 把本网络所有对端的虚拟地址也报给汇聚进程：
+                    // 只报自己的话，发往远端设备的帧会被当未知单播丢弃
+                    if let FrameSink::Bridge(b) = &sink {
+                        if let Ok(mut br) = b.lock() {
+                            for pi in &list {
+                                if !pi.vip.is_empty() {
+                                    let _ = br.set_vip(&pi.vip);
+                                }
+                            }
+                        }
+                    }
 
                         // ---------- 前向保密：对还没建会话的对端发起握手 ----------
                         if fs_enabled && my_id != 0 {

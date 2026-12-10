@@ -1170,6 +1170,16 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                                     println!("[tap] 虚拟 IP {my_vip}");
                                 }
                             }
+                            // 把本网络里所有对端的虚拟地址也报给汇聚进程：
+                            // 只报自己的话，汇聚只知道本机成员，发往远端设备的
+                            // 帧会被当成未知单播丢弃，跨主机就不通。
+                            if let Sink::Bridge(b) = &dev {
+                                for pi in &list {
+                                    if !pi.vip.is_empty() {
+                                        let _ = b.set_vip(&pi.vip);
+                                    }
+                                }
+                            }
                             my_id = your_id;
                             owner = o;
                             if let Ok(Ctrl::Peers { banned, .. }) =
