@@ -158,22 +158,24 @@ pub static LOOP_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 // 与汇聚进程的 [stat] 对齐，用于判断帧丢在哪一段。
 static E_IN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static E_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static E_RELAY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static E_DELIVER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn spawn_engine_stats(net: String) {
     std::thread::spawn(move || {
         use std::sync::atomic::Ordering;
-        let mut last = (0u64, 0u64, 0u64);
+        let mut last = (0u64, 0u64, 0u64, 0u64);
         loop {
             std::thread::sleep(std::time::Duration::from_secs(5));
             let cur = (
                 E_IN.load(Ordering::Relaxed),
                 E_SENT.load(Ordering::Relaxed),
                 E_DELIVER.load(Ordering::Relaxed),
+                E_RELAY.load(Ordering::Relaxed),
             );
             log_line(&format!(
-                "[estat][{}] 5s 内: 读网卡 {} 加密发出 {} 交付网卡 {}",
-                net, cur.0 - last.0, cur.1 - last.1, cur.2 - last.2
+                "[estat][{}] 5s 内: 读网卡 {} 发出 {} 交付网卡 {} 中继 {}",
+                net, cur.0 - last.0, cur.1 - last.1, cur.2 - last.2, cur.3 - last.3
             ));
             last = cur;
         }
@@ -1085,7 +1087,10 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                             }
                         }
                     }
-                    let _ = udp.send_to(&P::wrap_route(id, &sealed), sup);
+                    if udp.send_to(&P::wrap_route(id, &sealed), sup).is_ok() {
+                        E_SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    E_RELAY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             // 一次局域网帧可能发给多个对端；按「发出去的份数」计数，
@@ -1097,7 +1102,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
         }
 
         // 隧道 -> 本地：阻塞等第一个包（最长 200ms，空闲几乎不耗 CPU），随后 1ms 超时批量收
-        udp.set_read_timeout(Some(Duration::from_millis(200))).ok();
+        udp.set_read_timeout(Some(Duration::from_millis(20))).ok();
         let mut first_res = Some(udp.recv_from(&mut pkt));
         udp.set_read_timeout(Some(Duration::from_millis(1))).ok();
         {
