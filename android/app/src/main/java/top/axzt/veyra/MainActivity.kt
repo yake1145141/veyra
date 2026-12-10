@@ -72,6 +72,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 服务端状态回调
+        // 允许通过启动参数指定多网络：adb shell am start -e nets "a:p;b:p"
+        intent?.getStringExtra("nets")?.takeIf { it.isNotBlank() }?.let {
+            Prefs(this).netsSpec = it
+        }
+
         VeyraVpnService.listener = { snap -> ui.post { render(snap) } }
     }
 
@@ -153,6 +158,7 @@ class MainActivity : AppCompatActivity() {
         val i = Intent(this, VeyraVpnService::class.java).apply {
             action = VeyraVpnService.ACTION_START
             putExtra(VeyraVpnService.EXTRA_NET, prefs.net)
+            .putExtra(VeyraVpnService.EXTRA_NETS, prefs.netsSpec)
             putExtra(VeyraVpnService.EXTRA_PASS, prefs.pass)
             putExtra(VeyraVpnService.EXTRA_NAME, prefs.name)
         }

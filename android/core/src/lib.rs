@@ -79,6 +79,135 @@ impl Default for Shared {
     }
 }
 
+
+// ---------------------------------------------------------------- 单网卡多网络
+//
+// Android 的 VpnService 只允许一个活动 tun，所以「一张网卡承载多个网络」在
+// 这里比 Windows 更自然：所有网络都在同一个进程里，不需要走套接字 IPC。
+//
+// 结构：一个分派线程独占 tun，读到的帧按目标地址查表，写进对应网络的管道；
+// 各网络的循环从自己的管道读，语义与「从网卡读到要发出去的包」完全一致。
+
+use shared::router::PeerRoute;
+use shared::switch::LanSwitch;
+
+struct Hub {
+    sw: LanSwitch,
+    /// 网络名 -> 该网络的收帧管道写端
+    to_net: std::collections::HashMap<String, i32>,
+}
+
+static HUB: OnceLock<Mutex<Hub>> = OnceLock::new();
+
+fn hub() -> &'static Mutex<Hub> {
+    HUB.get_or_init(|| {
+        Mutex::new(Hub {
+            sw: LanSwitch::new(),
+            to_net: std::collections::HashMap::new(),
+        })
+    })
+}
+
+fn hub_add_net(net: &str, write_fd: i32) {
+    if let Ok(mut h) = hub().lock() {
+        h.to_net.insert(net.to_string(), write_fd);
+    }
+}
+
+fn hub_del_net(net: &str) {
+    if let Ok(mut h) = hub().lock() {
+        h.to_net.remove(net);
+    }
+}
+
+/// 登记某个网络可达的虚拟地址（自己 + 同网络对端），分派器据此决定帧该给谁。
+fn hub_set_vips(net: &str, vips: &[String]) {
+    if let Ok(mut h) = hub().lock() {
+        for v in vips {
+            if let Ok(ip) = v.parse::<std::net::Ipv4Addr>() {
+                h.sw.upsert_peer(
+                    ip,
+                    PeerRoute {
+                        net: net.to_string(),
+                        peer_id: 0,
+                        device: String::new(),
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// 启动分派线程（只启动一次）。它独占 tun，各网络不再直接读网卡。
+fn spawn_dispatcher() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    if ONCE.set(()).is_err() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let mut pkt = vec![0u8; 65536];
+        loop {
+            if *stop_flag().lock().unwrap() {
+                break;
+            }
+            let tun_fd = shared().lock().map(|g| g.tun_fd).unwrap_or(-1);
+            if tun_fd < 0 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            }
+            let mut fds = [libc::pollfd {
+                fd: tun_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            }];
+            let n = unsafe { libc::poll(fds.as_mut_ptr(), 1, 100) };
+            if n <= 0 {
+                continue;
+            }
+            for _ in 0..64 {
+                let r = unsafe {
+                    libc::read(tun_fd, pkt.as_mut_ptr() as *mut libc::c_void, pkt.len())
+                };
+                if r <= 0 {
+                    break;
+                }
+                let frame = &pkt[..r as usize];
+                let targets = match hub().lock() {
+                    Ok(h) => h.sw.fanout(frame),
+                    Err(_) => continue,
+                };
+                let mut wfds = Vec::new();
+                if let Ok(h) = hub().lock() {
+                    for t in &targets {
+                        if let Some(fd) = h.to_net.get(t) {
+                            wfds.push(*fd);
+                        }
+                    }
+                }
+                for fd in wfds {
+                    unsafe {
+                        libc::write(fd, frame.as_ptr() as *const libc::c_void, frame.len());
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// 建一对管道：返回（读端, 写端）。读端非阻塞，供 poll 使用。
+fn make_pipe() -> (i32, i32) {
+    let mut sp = [0i32; 2];
+    let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, sp.as_mut_ptr()) };
+    if rc != 0 {
+        return (-1, -1);
+    }
+    unsafe {
+        let fl = libc::fcntl(sp[0], libc::F_GETFL);
+        libc::fcntl(sp[0], libc::F_SETFL, fl | libc::O_NONBLOCK);
+    }
+    (sp[0], sp[1])
+}
+
 static SHARED: OnceLock<Mutex<Shared>> = OnceLock::new();
 static STOP: OnceLock<Mutex<bool>> = OnceLock::new();
 
@@ -634,8 +763,19 @@ fn run_loop(net: String, pass: String, device: String, name: String, sup: Socket
     let mut buf = vec![0u8; 4096];
     let mut pkt = vec![0u8; 2048];
 
+    // 单网卡多网络：本网络不再直接读网卡，改从分派器写入的管道读。
+    // 语义不变——从管道读到的仍然就是「本机要发出去的包」。
+    let (lan_rd, lan_wr) = make_pipe();
+    if lan_wr >= 0 {
+        hub_add_net(&net, lan_wr);
+        spawn_dispatcher();
+    }
+
     while !*stop_flag().lock().unwrap() {
-        let tun_fd = shared().lock().map(|g| g.tun_fd).unwrap_or(-1);
+        // 把本网络可达的地址告诉分派器，帧才知道该往哪个网络送
+        let vips: Vec<String> = ctx.peers.iter().map(|p| p.vip.clone()).collect();
+        hub_set_vips(&net, &vips);
+        let tun_fd = -1;
         // 用 poll 同时等 UDP 与 TUN，200ms 超时用于心跳
         let mut fds = [
             libc::pollfd {
@@ -644,7 +784,7 @@ fn run_loop(net: String, pass: String, device: String, name: String, sup: Socket
                 revents: 0,
             },
             libc::pollfd {
-                fd: if tun_fd >= 0 { tun_fd } else { -1 },
+                fd: lan_rd,
                 events: libc::POLLIN,
                 revents: 0,
             },
@@ -660,10 +800,10 @@ fn run_loop(net: String, pass: String, device: String, name: String, sup: Socket
                     }
                 }
             }
-            if fds[1].revents & libc::POLLIN != 0 && tun_fd >= 0 {
+            if fds[1].revents & libc::POLLIN != 0 && lan_rd >= 0 {
                 for _ in 0..64 {
                     let r = unsafe {
-                        libc::read(tun_fd, pkt.as_mut_ptr() as *mut libc::c_void, pkt.len())
+                        libc::read(lan_rd, pkt.as_mut_ptr() as *mut libc::c_void, pkt.len())
                     };
                     if r <= 0 {
                         break;
@@ -675,6 +815,13 @@ fn run_loop(net: String, pass: String, device: String, name: String, sup: Socket
         ctx.tick();
     }
 
+    hub_del_net(&net);
+    if lan_rd >= 0 {
+        unsafe {
+            libc::close(lan_rd);
+            libc::close(lan_wr);
+        }
+    }
     if let Ok(mut g) = shared().lock() {
         g.phase = "idle".into();
         g.udp_fd = -1;
@@ -769,6 +916,76 @@ pub extern "system" fn Java_top_axzt_veyra_VeyraCore_nativeStart(
         run_loop(net, pass, device, name, sup);
     });
     JNI_TRUE
+}
+
+
+/// 同时加入多个网络，全部共用同一个 tun（单网卡多网络）。
+///
+/// `specs` 形如 `网络名:密码;网络名:密码`，每个网络一个独立循环，
+/// 但网卡只有一个——由分派线程按目标地址把帧交给对应网络。
+/// 网络之间仍然隔离：一个网络的帧不会被送进另一个网络。
+pub fn start_multi(specs: &str, device: &str, name: &str, sup: &str) -> bool {
+    let sup: SocketAddr = match sup.parse() {
+        Ok(a) => a,
+        Err(_) => {
+            set_err("配置的服务器地址无效");
+            return false;
+        }
+    };
+    let mut list: Vec<(String, String)> = Vec::new();
+    for part in specs.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let (n, p) = match part.split_once(':') {
+            Some(v) => v,
+            None => continue,
+        };
+        if n.trim().is_empty() || p.is_empty() {
+            continue;
+        }
+        list.push((n.trim().to_string(), p.to_string()));
+    }
+    if list.is_empty() {
+        set_err("网络名或密码不能为空");
+        return false;
+    }
+    {
+        let mut g = shared().lock().unwrap();
+        *g = Shared::default();
+        g.phase = "connecting".into();
+        g.net = list.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(",");
+        g.my_device = device.to_string();
+        g.my_name = name.to_string();
+    }
+    *stop_flag().lock().unwrap() = false;
+    spawn_dispatcher();
+    for (n, p) in list {
+        let (d, nm) = (device.to_string(), name.to_string());
+        std::thread::spawn(move || run_loop(n, p, d, nm, sup));
+    }
+    true
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_axzt_veyra_VeyraCore_nativeStartMulti(
+    mut env: JNIEnv,
+    _c: JClass,
+    specs: JString,
+    device: JString,
+    name: JString,
+    supernode: JString,
+) -> jboolean {
+    let specs_s = get_str(&mut env, &specs);
+    let device_s = get_str(&mut env, &device);
+    let name_s = get_str(&mut env, &name);
+    let sup_s = get_str(&mut env, &supernode);
+    if start_multi(&specs_s, &device_s, &name_s, &sup_s) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[no_mangle]

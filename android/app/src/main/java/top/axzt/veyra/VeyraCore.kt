@@ -31,6 +31,14 @@ object VeyraCore {
         supernode: String
     ): Boolean
 
+    /** 同时加入多个网络，共用一个 tun。specs 形如 "网络名:密码;网络名:密码" */
+    external fun nativeStartMulti(
+        specs: String,
+        device: String,
+        name: String,
+        supernode: String,
+    ): Boolean
+
     external fun nativeStop()
     external fun nativeSetTun(fd: Int)
     external fun nativeSnapshot(): String

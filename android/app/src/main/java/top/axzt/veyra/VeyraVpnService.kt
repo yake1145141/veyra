@@ -28,6 +28,7 @@ class VeyraVpnService : VpnService() {
         const val ACTION_START = "top.axzt.veyra.action.START"
         const val ACTION_STOP = "top.axzt.veyra.action.STOP"
         const val EXTRA_NET = "net"
+    const val EXTRA_NETS = "nets"
         const val EXTRA_PASS = "pass"
         const val EXTRA_DEVICE = "device"
         const val EXTRA_NAME = "name"
@@ -83,7 +84,13 @@ class VeyraVpnService : VpnService() {
                 startForegroundSafe(buildNotification("正在连接…", "等待服务器分配虚拟 IP"))
 
                 val ok = try {
-                    VeyraCore.nativeStart(net, pass, seedHex, name, Prefs(this).server)
+                    // 多网络：一个 tun、一张网卡，各网络各跑一个循环
+        val specs = intent.getStringExtra(EXTRA_NETS).orEmpty()
+        if (specs.isNotEmpty()) {
+            VeyraCore.nativeStartMulti(specs, seedHex, name, Prefs(this).server)
+        } else {
+            VeyraCore.nativeStart(net, pass, seedHex, name, Prefs(this).server)
+        }
                 } catch (e: Throwable) {
                     false
                 }
