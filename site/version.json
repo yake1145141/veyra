@@ -1,45 +1,45 @@
 {
-  "version": "1.1.2",
+  "version": "1.2.0",
   "protocol": 2,
-  "released": "2026-12-04",
-  "notes": "1.1.2：修复自动选服与指纹钉扎冲突导致「服务端身份不匹配」。指纹现在与服务器地址绑定，换服不再误报；已固定指纹的用户不会被静默切服。",
+  "released": "2026-12-11",
+  "notes": "1.2.0：大局域网。一台设备只用一张虚拟网卡，加入的所有网络共用它；在所有网络里使用同一个虚拟 IP，加入新网络不再改变 IP、也不再新增网卡。网络之间仍靠名称和密码隔离。跨主机实测延迟 55~59ms、0% 丢包。同时修复汇聚进程的并发缺陷、按地址路由失效导致帧被广播到所有网络（破坏隔离）、以及 Android 启动即崩溃等问题。",
   "base": "https://veyra.axzt.top",
   "_comment_artifacts": "只列出实际构建并校验过的产物。未构建的目标不在此列出，避免给出无法下载或校验失败的链接。",
   "windows": {
     "x64": {
-      "url": "/download/veyra-win-x64.exe",
-      "size": 5918208,
-      "sha256": "867d20bffa06d0e0e19c9874bb652c49122b09888d59f0d262eba373d96daa33",
+      "url": "/download/veyra-win-x64-intl.exe?v=1200",
+      "size": 6136320,
+      "sha256": "1d485cd24916aaa05de403f4f485b3bf9bb0fc4a739caeb830e650ebda03fcaf",
       "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
       "installer": {
-        "size": 2173316,
-        "sha256": "d68f043a04d85674ca23a7991740fc27f54d8992ebd50ffc551e1030d35f6080",
-        "url": "/download/Veyra_1.1.1_x64-setup.exe",
+        "size": 2199243,
+        "sha256": "aa09c072f80ed3641b17682e1a13fbc0de944e0099675950982bd4b3faf85194",
+        "url": "/download/Veyra_1.2.0_x64-intl-setup.exe?v=1200",
         "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时（Win11 自带，Win10 多数已随 Edge 安装）"
       },
       "portable": {
-        "size": 6062080,
-        "sha256": "4f1ad2c85706f29834e1dd7713eb54a1e080a52bdcbf98ccf9a6c35e625027da",
-        "url": "/download/veyra-win-x64.exe",
+        "size": 6136320,
+        "sha256": "1d485cd24916aaa05de403f4f485b3bf9bb0fc4a739caeb830e650ebda03fcaf",
+        "url": "/download/veyra-win-x64-intl.exe?v=1200",
         "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放在同一目录"
       }
     }
   },
   "android": {
-    "size": 6960820,
-    "sha256": "dbe3f836d1315babaea961bbf08a2e5a488d3b2f200a8e6531ae71ff50ab5ec0",
-    "url": "/download/veyra-android-1.1.1.apk"
+    "size": 6994202,
+    "sha256": "f33234451a406ec3044b1c3e98858270b900c8c8aadee86dc6c40bf79336df54",
+    "url": "/download/veyra-android-1.2.0.apk?v=1200"
   },
   "linux": {
     "amd64": {
-      "size": 2194416,
-      "sha256": "e8b6972e2046951c49fe1c573e703aa7e852e0570158fd992b3768ebb070c772",
-      "url": "/download/veyra-linux-amd64"
+      "size": 2216232,
+      "sha256": "62dbb05eedff4f9896aefad22933ac8688b0dfe1a8f0d7ec569fbc111ccfd2fd",
+      "url": "/download/veyra-linux-intl-amd64?v=1200"
     },
     "arm64": {
-      "size": 1790504,
-      "sha256": "ac4fa2522cb350a4b6c2523f22fd73f01ee8c7cb94d4d8bfa6dc4c0112a6a570",
-      "url": "/download/veyra-linux-arm64"
+      "size": 1807456,
+      "sha256": "5de1371e0b246881c488739fce33b3b6920b2adf8506bdd5da9455f9cdd78b2b",
+      "url": "/download/veyra-linux-arm64?v=1200"
     },
     "_comment": "musl 静态链接，不依赖目标机 glibc 版本"
   },
