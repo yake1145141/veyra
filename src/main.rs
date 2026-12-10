@@ -33,7 +33,17 @@ mod wire;
 /// 客户端不会把地址写死到无法修改。
 mod geo;
 
-const DEFAULT_SUP: &str = "38.175.202.200:7777";
+/// 内置服务器地址：随编译版本变化。
+///
+/// 海外版与国内版是两个独立产品，各连自己的服务器，互不互通。
+/// 用 `VEYRA_EDITION=cn` 编译出国内版，其余情况为海外版。
+fn default_sup() -> &'static str {
+    if matches!(option_env!("VEYRA_EDITION"), Some("cn")) {
+        "150.242.246.20:7777"
+    } else {
+        "38.175.202.200:7777"
+    }
+}
 
 /// 示例地址，仅用于错误提示与文档。
 const SUP_EXAMPLE: &str = "38.175.202.200:7777";
@@ -438,13 +448,14 @@ fn main() -> Result<()> {
             // 只有「命令行、环境变量、配置文件都没给」才自动选——
             // 自建服务端一律以用户配置为准，绝不偷偷改地址。
             let supernode = cli_supernode.clone().unwrap_or_else(|| {
-                if config.is_none() {
+                // edition_geo_disabled：版本已决定服务器，不再按 IP 切换
+                if false && config.is_none() {
                     if let Some(auto) = geo::recommend() {
                         println!("[sup] 已按出口位置自动选择服务器：{auto}");
                         return auto;
                     }
                 }
-                DEFAULT_SUP.to_string()
+                default_sup().to_string()
             });
             // 只有既没命令行、也没配置文件时才报错
             if supernode.trim().is_empty() && config.is_none() {
