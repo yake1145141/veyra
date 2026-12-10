@@ -58,6 +58,7 @@ object VeyraCore {
 }
 
 data class PeerView(
+    val net: String = "",
     val id: Int = 0,
     val device: String = "",
     val name: String = "",
@@ -92,6 +93,7 @@ data class Snapshot(
                     val p = arr.optJSONObject(i) ?: continue
                     peers.add(
                         PeerView(
+                            net = p.optString("net", ""),
                             id = p.optInt("id"),
                             device = p.optString("device"),
                             name = p.optString("name"),

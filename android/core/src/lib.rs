@@ -30,6 +30,8 @@ use shared::kdf::{self, NetworkParams};
 // ---------------------------------------------------------------- 对外状态
 #[derive(Clone, Serialize, Default)]
 pub struct PeerView {
+    /// 该成员所属网络。多网络共用一个快照，界面据此分组显示
+    pub net: String,
     pub id: u32,
     pub device: String,
     pub name: String,
@@ -385,6 +387,7 @@ impl Ctx {
             .peers
             .iter()
             .map(|p| PeerView {
+                net: self.net.clone(),
                 id: p.id,
                 device: p.device.clone(),
                 name: p.name.clone(),

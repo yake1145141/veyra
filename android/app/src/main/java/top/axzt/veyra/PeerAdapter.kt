@@ -32,24 +32,36 @@ class PeerAdapter(
 
     private val items = ArrayList<Row>()
 
+    /**
+     * 按网络分组渲染。
+     *
+     * 多网络共用一张网卡、一个快照，所以 snap.net 是用逗号拼接的网络名列表，
+     * 每个成员带自己的 net 字段。这里按 net 分组，各网络单独一个标题，
+     * 避免把「所有网络的成员」算到最后一个网络名下（会显示成 N 人在线但实际不是）。
+     */
     fun submit(snap: Snapshot) {
         val now = ArrayList<Row>()
-        if (snap.net.isNotEmpty() || snap.peers.isNotEmpty()) {
-            now.add(
-                Row.Header(
-                    net = snap.net,
-                    myVip = snap.myVip,
-                    count = snap.peers.size,
-                    owner = snap.owner,
-                    banned = snap.banned.size,
-                    err = snap.err
+        val names = snap.net.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val groups = if (names.isNotEmpty()) names else listOf(snap.net)
+        if (groups.any { it.isNotEmpty() } || snap.peers.isNotEmpty()) {
+            for (name in groups) {
+                val mine = snap.peers.filter { (it.net.ifEmpty { groups.first() }) == name }
+                now.add(
+                    Row.Header(
+                        net = name,
+                        myVip = snap.myVip,
+                        count = mine.size,
+                        owner = snap.owner,
+                        banned = snap.banned.size,
+                        err = snap.err
+                    )
                 )
-            )
-            val sorted = snap.peers.sortedBy {
-                it.vip.substringAfterLast('.').toIntOrNull() ?: 999
-            }
-            for (p in sorted) {
-                now.add(Row.Member(p, p.device == snap.myDevice, snap.owner))
+                val sorted = mine.sortedBy {
+                    it.vip.substringAfterLast('.').toIntOrNull() ?: 999
+                }
+                for (p in sorted) {
+                    now.add(Row.Member(p, p.device == snap.myDevice, snap.owner))
+                }
             }
             for (d in snap.banned) now.add(Row.Banned(d))
         }
