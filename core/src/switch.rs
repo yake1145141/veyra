@@ -92,6 +92,24 @@ impl LanSwitch {
         }
     }
 
+    /// 给出这个包实际要发往的成员列表。
+    ///
+    /// dispatch 只说是单播还是广播，真正发送时需要一个确定的成员清单：
+    /// 单播 -> 只有那一个；广播 -> 全部；丢弃 -> 空。
+    /// 未知的目标 IP（例如 ARP 帧、没有 IPv4 头）按广播处理，
+    /// 否则二层发现流量会被吞掉。
+    pub fn fanout(&self, frame: &[u8]) -> Vec<String> {
+        match dst_ipv4(frame) {
+            Some(dst) => match self.dispatch(dst) {
+                Dispatch::To(net) => vec![net],
+                Dispatch::Broadcast => self.member_list(),
+                Dispatch::Drop => Vec::new(),
+            },
+            // 解析不出目标：当广播发，保住 ARP 等二层流量
+            None => self.member_list(),
+        }
+    }
+
     /// 广播时要发往的成员列表（有序，便于稳定测试）。
     pub fn member_list(&self) -> Vec<String> {
         self.members.iter().cloned().collect()
@@ -108,6 +126,43 @@ impl LanSwitch {
 }
 
 /// 受限广播地址 `255.255.255.255`。
+/// 从原始以太网帧里取出 IPv4 目标地址。
+///
+/// 网卡上收到的是二层帧，要先剥掉以太网头才知道该发给哪个成员。
+/// 只处理以太网 II 的直接 IPv4（0x0800）与带一层 802.1Q VLAN 标签
+/// （0x8100）的情况。返回 None 不是错误：ARP 这类本来就没有 IPv4
+/// 目标，上层会按广播发出去，二层发现才不会断。
+pub fn dst_ipv4(frame: &[u8]) -> Option<Ipv4Addr> {
+    if frame.len() < 14 {
+        return None;
+    }
+    let mut et = u16::from_be_bytes([frame[12], frame[13]]);
+    let mut off = 14usize;
+    if et == 0x8100 {
+        if frame.len() < 18 {
+            return None;
+        }
+        et = u16::from_be_bytes([frame[16], frame[17]]);
+        off = 18;
+    }
+    if et != 0x0800 {
+        return None;
+    }
+    if frame.len() < off + 20 {
+        return None;
+    }
+    let ihl = (frame[off] & 0x0f) as usize * 4;
+    if ihl < 20 || frame.len() < off + 16 + 4 {
+        return None;
+    }
+    Some(Ipv4Addr::new(
+        frame[off + 16],
+        frame[off + 17],
+        frame[off + 18],
+        frame[off + 19],
+    ))
+}
+
 pub fn is_broadcast(ip: Ipv4Addr) -> bool {
     ip == Ipv4Addr::BROADCAST
 }
@@ -207,5 +262,65 @@ mod tests {
         assert!(is_multicast(Ipv4Addr::new(239, 255, 255, 255)));
         assert!(!is_multicast(Ipv4Addr::new(240, 0, 0, 1)));
         assert!(!is_multicast(Ipv4Addr::new(223, 255, 255, 255)));
+    }
+
+    /// 构造一个最简以太网 + IPv4 帧，用于解析测试
+    fn ipv4_frame(dst: [u8; 4]) -> Vec<u8> {
+        let mut f = vec![0u8; 14 + 20];
+        // ethertype 0x0800
+        f[12] = 0x08;
+        f[13] = 0x00;
+        // IPv4 头：version=4, ihl=5
+        f[14] = 0x45;
+        // 目标地址在 IPv4 头偏移 16
+        f[14 + 16..14 + 20].copy_from_slice(&dst);
+        f
+    }
+
+    #[test]
+    fn 从以太网帧取出目标地址() {
+        let f = ipv4_frame([100, 70, 1, 7]);
+        assert_eq!(dst_ipv4(&f), Some(Ipv4Addr::new(100, 70, 1, 7)));
+        // 太短
+        assert_eq!(dst_ipv4(&[0u8; 10]), None);
+        // 非 IPv4（ARP：0x0806）
+        let mut arp = f.clone();
+        arp[12] = 0x08;
+        arp[13] = 0x06;
+        assert_eq!(dst_ipv4(&arp), None);
+    }
+
+    #[test]
+    fn 带VLAN标签的帧也能解析() {
+        let mut f = vec![0u8; 18 + 20];
+        f[12] = 0x81;
+        f[13] = 0x00; // 802.1Q
+        f[16] = 0x08;
+        f[17] = 0x00; // 内层 IPv4
+        f[18] = 0x45;
+        f[18 + 16..18 + 20].copy_from_slice(&[100, 64, 0, 5]);
+        assert_eq!(dst_ipv4(&f), Some(Ipv4Addr::new(100, 64, 0, 5)));
+    }
+
+    #[test]
+    fn 分发给出的成员列表() {
+        let s = sw();
+        // 登记过的单播 -> 只发该成员
+        assert_eq!(s.fanout(&ipv4_frame([100, 64, 0, 5])), vec!["net-a".to_string()]);
+        // 广播地址 -> 全部成员
+        assert_eq!(
+            s.fanout(&ipv4_frame([255, 255, 255, 255])),
+            vec!["net-a".to_string(), "net-b".to_string()]
+        );
+        // 未知单播 -> 空
+        assert!(s.fanout(&ipv4_frame([100, 64, 0, 200])).is_empty());
+        // 解析不出（ARP）-> 当广播，保住二层发现
+        let mut arp = ipv4_frame([100, 64, 0, 5]);
+        arp[12] = 0x08;
+        arp[13] = 0x06;
+        assert_eq!(
+            s.fanout(&arp),
+            vec!["net-a".to_string(), "net-b".to_string()]
+        );
     }
 }
