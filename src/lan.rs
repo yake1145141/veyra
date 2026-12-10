@@ -145,7 +145,13 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
 
         // ---- 网卡 -> 成员：按目标地址决定发给哪几个网络 ----
         if fds[0].revents & libc::POLLIN != 0 {
-            if let Ok(len) = dev.recv_frame(&mut buf) {
+            // 一次 poll 可能有多帧待读。只读一帧会让突发流量排队等下一次
+            // poll，表现为延迟抖动与丢包。
+            for _ in 0..64 {
+                let len = match dev.recv_frame(&mut buf) {
+                    Ok(n) if n > 0 => n,
+                    _ => break,
+                };
                 let frame = &buf[..len];
                 let targets = sw.fanout(frame);
                 for net in targets {
