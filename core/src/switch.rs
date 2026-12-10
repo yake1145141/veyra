@@ -133,6 +133,16 @@ impl LanSwitch {
 /// （0x8100）的情况。返回 None 不是错误：ARP 这类本来就没有 IPv4
 /// 目标，上层会按广播发出去，二层发现才不会断。
 pub fn dst_ipv4(frame: &[u8]) -> Option<Ipv4Addr> {
+    // 先判断是不是裸 IPv4（L3 网卡，如 Wintun / TUN）。
+    // 这类网卡直接给出 IP 包，没有以太网头，若按二层解析必然失败，
+    // 结果是「所有帧都当未知目标广播给全部网络」——按地址路由形同虚设，
+    // 多网络时还会把帧发给错误的网络，破坏隔离。
+    if frame.first().map(|b| b >> 4) == Some(4) && frame.len() >= 20 {
+        let ihl = (frame[0] & 0x0f) as usize * 4;
+        if ihl >= 20 && frame.len() >= 20 {
+            return Some(Ipv4Addr::new(frame[16], frame[17], frame[18], frame[19]));
+        }
+    }
     if frame.len() < 14 {
         return None;
     }
