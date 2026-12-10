@@ -129,6 +129,14 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
         std::thread::spawn(move || loop {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    // Windows 上 accept 出来的套接字会继承监听套接字的非阻塞模式。
+                    // 监听是非阻塞的（为了 accept 轮询），成员连接必须显式改回阻塞，
+                    // 否则 read_exact 在数据未到时立刻报 WSAEWOULDBLOCK(10035)，
+                    // 读线程直接退出 —— 表现为「HELLO 能收到、后续消息全丢」。
+                    if let Err(e) = stream.set_nonblocking(false) {
+                        eprintln!("[lan] 设置阻塞模式失败: {e}");
+                        continue;
+                    }
                     stream.set_nodelay(true).ok();
                     let reader = match stream.try_clone() {
                         Ok(r) => r,
@@ -146,7 +154,12 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
                         loop {
                             let msg = match read_msg(&mut rd) {
                                 Ok(m) => m,
-                                Err(_) => return,
+                                Err(e) => {
+                                    // 不能在出错时静默退出：读侧停了就再也收不到
+                                    // 成员的任何消息（VIP 上报、帧），却毫无线索。
+                                    eprintln!("[lan] 成员读取结束: {e}");
+                                    return;
+                                }
                             };
                             if let Some(net) = parse_hello(&msg) {
                                 if let Ok(mut g) = sw2.lock() {
