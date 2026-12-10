@@ -102,7 +102,17 @@ if [ "$MODE" = "client" ]; then
 fi
 
 # ---------------------------------------------------------------- 下载并校验
-ASSET="veyra-linux-$ARCH"
+# 国内版与海外版是两套独立产品（连不同服务器、互不互通），二进制不能混用。
+# 默认海外版；国内用户请显式指定：
+#   curl -fsSL https://veyra.axzt.top/install.sh | sudo VEYRA_EDITION=cn bash
+EDITION="${VEYRA_EDITION:-intl}"
+case "$EDITION" in
+  cn|intl) ;;
+  *) die "VEYRA_EDITION 只能是 cn 或 intl（当前：$EDITION）" ;;
+esac
+ASSET="veyra-linux-$EDITION-$ARCH"
+# 兼容：早期产物没有版本后缀
+FALLBACK="veyra-linux-$ARCH"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -113,6 +123,10 @@ DL "$BASE/$ASSET" "$TMP/$ASSET" || die "下载失败：$BASE/$ASSET"
 say "校验 SHA256"
 if DL "$BASE/SHA256SUMS" "$TMP/SHA256SUMS" 2>/dev/null; then
   EXPECT="$(awk -v f="$ASSET" '$2==f || $2=="*"f {print $1; exit}' "$TMP/SHA256SUMS")"
+  if [ -z "$EXPECT" ] && [ "$FALLBACK" != "$ASSET" ]; then
+    EXPECT="$(awk -v f="$FALLBACK" '$2==f || $2=="*"f {print $1; exit}' "$TMP/SHA256SUMS")"
+    [ -n "$EXPECT" ] && ASSET="$FALLBACK"
+  fi
   if [ -z "$EXPECT" ]; then
     die "SHA256SUMS 里找不到 $ASSET，拒绝安装未校验的二进制"
   fi

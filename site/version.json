@@ -54,5 +54,85 @@
     "forward_secrecy": "X25519 + HKDF 会话密钥",
     "data_plane": "ChaCha20-Poly1305"
   },
-  "channel": "stable"
+  "channel": "stable",
+  "editions": {
+    "cn": {
+      "windows": {
+        "x64": {
+          "url": "/download/veyra-win-x64-cn.exe?v=1200",
+          "size": 6136832,
+          "sha256": "c8c549f3187a3352ead5fcd10e82e14729d96fcfa36f81ccebd3614414bc1e0e",
+          "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
+          "installer": {
+            "size": 2198455,
+            "sha256": "e401b0d86167914d9b733f526a8207c61df72751bccccaafbf1d8aee33a64902",
+            "url": "/download/Veyra_1.2.0_x64-cn-setup.exe?v=1200",
+            "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时"
+          },
+          "portable": {
+            "size": 6136832,
+            "sha256": "c8c549f3187a3352ead5fcd10e82e14729d96fcfa36f81ccebd3614414bc1e0e",
+            "url": "/download/veyra-win-x64-cn.exe?v=1200",
+            "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放同一目录"
+          }
+        }
+      },
+      "linux": {
+        "amd64": {
+          "size": 2216296,
+          "sha256": "ccb87f822f057c0c3e7d29c812f123e003badbc7de17fa1c9248dbe281ac6c2b",
+          "url": "/download/veyra-linux-cn-amd64?v=1200"
+        },
+        "arm64": {
+          "size": 1807456,
+          "sha256": "5de1371e0b246881c488739fce33b3b6920b2adf8506bdd5da9455f9cdd78b2b",
+          "url": "/download/veyra-linux-arm64?v=1200"
+        }
+      },
+      "android": {
+        "size": 6994202,
+        "sha256": "f33234451a406ec3044b1c3e98858270b900c8c8aadee86dc6c40bf79336df54",
+        "url": "/download/veyra-android-1.2.0.apk?v=1200"
+      }
+    },
+    "intl": {
+      "windows": {
+        "x64": {
+          "url": "/download/veyra-win-x64-intl.exe?v=1200",
+          "size": 6136832,
+          "sha256": "104304bc0bc2d76cd81c8a083f81628a6dbf6793c086b338c45364cc5575fb80",
+          "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
+          "installer": {
+            "size": 2198417,
+            "sha256": "318b6e373ae8fb8c7e02c30a1c41c49c4ebf5c6f454995c1f9de5739ab66cfd8",
+            "url": "/download/Veyra_1.2.0_x64-intl-setup.exe?v=1200",
+            "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时"
+          },
+          "portable": {
+            "size": 6136832,
+            "sha256": "104304bc0bc2d76cd81c8a083f81628a6dbf6793c086b338c45364cc5575fb80",
+            "url": "/download/veyra-win-x64-intl.exe?v=1200",
+            "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放同一目录"
+          }
+        }
+      },
+      "linux": {
+        "amd64": {
+          "size": 2216296,
+          "sha256": "66f80fa5cbb5b23e46ceed48dcdb8322d1511ca9aaf5f48fe98a55a391970631",
+          "url": "/download/veyra-linux-intl-amd64?v=1200"
+        },
+        "arm64": {
+          "size": 1807456,
+          "sha256": "5de1371e0b246881c488739fce33b3b6920b2adf8506bdd5da9455f9cdd78b2b",
+          "url": "/download/veyra-linux-arm64?v=1200"
+        }
+      },
+      "android": {
+        "size": 6994202,
+        "sha256": "f33234451a406ec3044b1c3e98858270b900c8c8aadee86dc6c40bf79336df54",
+        "url": "/download/veyra-android-1.2.0.apk?v=1200"
+      }
+    }
+  }
 }

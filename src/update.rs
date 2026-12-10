@@ -131,8 +131,28 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 /// 清单里本机架构的下载信息
+
+/// 按发行版选择清单分支。
+///
+/// 国内版与海外版是两套独立产品（连接不同服务器、互不互通），
+/// 产物不能混用：国内版客户端绝不能自动下载到海外版二进制。
+/// 清单里 editions.cn / editions.intl 各自列出产物；
+/// 老客户端不认识 editions，回落到顶层（等价于海外版）。
+fn edition_tag() -> &'static str {
+    match option_env!("VEYRA_EDITION") {
+        Some("cn") => "cn",
+        _ => "intl",
+    }
+}
+
+fn root_for_edition(m: &serde_json::Value) -> Option<&serde_json::Value> {
+    m.get("editions")
+        .and_then(|e| e.get(edition_tag()))
+        .or(Some(m))
+}
+
 fn arch_entry(m: &serde_json::Value) -> Option<&serde_json::Value> {
-    m.get("linux")?.get(arch())
+    root_for_edition(m)?.get("linux")?.get(arch())
 }
 
 fn url_of(m: &serde_json::Value, entry: &serde_json::Value) -> Option<String> {

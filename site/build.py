@@ -64,6 +64,9 @@ DL_FILES = [
     "veyra-server.example.toml",
     "veyra-linux-cn-amd64",
     "veyra-win-x64-cn.exe",
+    "veyra-linux-amd64",
+    "veyra-win-x64.exe",
+    "Veyra_1.2.0_x64-setup.exe",
 ]
 
 # 站点根额外文件（install.sh 由文档中的 curl 地址直接拉取）
