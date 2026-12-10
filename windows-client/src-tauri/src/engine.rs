@@ -789,10 +789,16 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
 
     // 设了 VEYRA_LAN_PORT 就接入汇聚进程，与其它网络共用一张网卡；
     // 否则维持原来的独占 Wintun。
-    // 进程内模式：引擎与网卡同进程，不走 TCP 回环（延迟低约 360ms）
-    let lan_inproc = std::env::var("VEYRA_LAN_INPROC")
+    // 默认走「进程内单网卡多网络」：
+    // 旧的一网络一网卡模式只给适配器配 /24，而全局虚拟 IP 分散在各个 /24 里，
+    // 导致跨网段根本不可达。因此默认必须是共享网卡（/10）。
+    //
+    //   VEYRA_LAN_PORT 有值  -> 连接外部汇聚进程（兼容旧部署）
+    //   VEYRA_LAN_LEGACY=1   -> 强制旧的独占网卡模式（仅排障用）
+    let legacy = std::env::var("VEYRA_LAN_LEGACY")
         .map(|v| v.trim() == "1")
         .unwrap_or(false);
+    let lan_inproc = std::env::var("VEYRA_LAN_PORT").is_err() && !legacy;
     let bridge_port = std::env::var("VEYRA_LAN_PORT")
         .ok()
         .and_then(|v| v.trim().parse::<u16>().ok());
