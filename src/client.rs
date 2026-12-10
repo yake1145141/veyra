@@ -1163,6 +1163,10 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                                 if my_vip.is_empty() {
                                     my_vip = v;
                                     let _ = tap::add_addr(dev.name(), &format!("{my_vip}/{}", dev.prefix()));
+                                    // 告诉汇聚进程我是谁，否则它无法把单播路由到我
+                                    if let Sink::Bridge(b) = &dev {
+                                        let _ = b.set_vip(&my_vip);
+                                    }
                                     println!("[tap] 虚拟 IP {my_vip}");
                                 }
                             }

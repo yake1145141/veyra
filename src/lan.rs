@@ -44,6 +44,8 @@ use crate::tap;
 pub const MSG_HELLO: u8 = 0x01;
 pub const MSG_FROM_MEMBER: u8 = 0x02;
 pub const MSG_TO_MEMBER: u8 = 0x03;
+/// 成员上报自己的虚拟地址，汇聚进程据此建立单播路由
+pub const MSG_SET_VIP: u8 = 0x04;
 
 /// 汇聚进程的运行参数
 pub struct LanCfg {
@@ -170,6 +172,27 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
                             println!("[lan] 网络 {net} 已并入（共 {} 个）", members.len());
                             continue;
                         }
+                        if msg.first() == Some(&MSG_SET_VIP) {
+                            // 成员拿到虚拟 IP 后上报，汇聚才能把单播路由到它
+                            let vip = std::str::from_utf8(&msg[1..]).ok().unwrap_or("").trim();
+                            if let Ok(ip) = vip.parse::<Ipv4Addr>() {
+                                if let Some(m) = members
+                                    .iter()
+                                    .find(|m| Some(&m.path) == addr.as_pathname().map(|p| p.to_path_buf()).as_ref())
+                                {
+                                    sw.upsert_peer(
+                                        ip,
+                                        PeerRoute {
+                                            net: m.net.clone(),
+                                            peer_id: 0,
+                                            device: String::new(),
+                                        },
+                                    );
+                                    println!("[lan] {} 的地址 {}", m.net, ip);
+                                }
+                            }
+                            continue;
+                        }
                         if let Some(frame) = unpack_from_member(msg) {
                             // 顺手把这个网络的单播地址登记进交换表，
                             // 未知目标才算真正未知
@@ -254,6 +277,14 @@ impl Bridge {
 
     pub fn fd(&self) -> i32 {
         self.sock.as_raw_fd()
+    }
+
+    /// 上报自己的虚拟地址，让汇聚进程建立单播路由。
+    pub fn set_vip(&self, vip: &str) -> io::Result<()> {
+        let mut v = Vec::with_capacity(vip.len() + 1);
+        v.push(MSG_SET_VIP);
+        v.extend_from_slice(vip.as_bytes());
+        self.sock.send(&v).map(|_| ())
     }
 
     /// 共享网卡名
