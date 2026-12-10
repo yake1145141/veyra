@@ -47,9 +47,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 启动即后台查一次推荐服务器（不让 UI 等待）
+        prefs = Prefs(this)
         prefs.refreshGeoAsync()
         setContentView(R.layout.activity_main)
-        prefs = Prefs(this)
 
         setSupportActionBar(findViewById(R.id.toolbar))
 
@@ -74,7 +74,7 @@ class MainActivity : AppCompatActivity() {
         // 服务端状态回调
         // 允许通过启动参数指定多网络：adb shell am start -e nets "a:p;b:p"
         intent?.getStringExtra("nets")?.takeIf { it.isNotBlank() }?.let {
-            Prefs(this).netsSpec = it
+            prefs.netsSpec = it
         }
 
         VeyraVpnService.listener = { snap -> ui.post { render(snap) } }
