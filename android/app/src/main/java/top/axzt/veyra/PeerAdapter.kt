@@ -41,11 +41,17 @@ class PeerAdapter(
      */
     fun submit(snap: Snapshot) {
         val now = ArrayList<Row>()
-        val names = snap.net.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        val groups = if (names.isNotEmpty()) names else listOf(snap.net)
+        // 分组来源 = 已配置的网络 ∪ 成员自带的网络名。
+        // 不能只看 snap.net：那个字段会被每个网络的循环各自覆盖，
+        // 最终只剩最后一个网络名，其它网络的成员就会整组丢失。
+        val configured = snap.net.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val groups = LinkedHashSet<String>()
+        groups.addAll(configured)
+        for (p in snap.peers) if (p.net.isNotEmpty()) groups.add(p.net)
+        if (groups.isEmpty() && snap.net.isNotEmpty()) groups.add(snap.net)
         if (groups.any { it.isNotEmpty() } || snap.peers.isNotEmpty()) {
             for (name in groups) {
-                val mine = snap.peers.filter { (it.net.ifEmpty { groups.first() }) == name }
+                val mine = snap.peers.filter { (it.net.ifEmpty { configured.firstOrNull() ?: snap.net }) == name }
                 now.add(
                     Row.Header(
                         net = name,
