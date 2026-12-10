@@ -239,7 +239,12 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
 
 /// 成员进程持有的桥接句柄。
 pub struct Bridge {
-    stream: TcpStream,
+    /// 读句柄：只有读线程用，永不与写方争锁
+    reader: Mutex<TcpStream>,
+    /// 写句柄：上报 VIP、发送帧都走这里
+    writer: Mutex<TcpStream>,
+    /// 共享网卡名（Windows 下用于 netsh 配地址）
+    tap_name: String,
 }
 
 impl Bridge {
@@ -251,28 +256,41 @@ impl Bridge {
         let mut hello = vec![MSG_HELLO];
         hello.extend_from_slice(net.as_bytes());
         stream.write_all(&pack(&hello))?;
+        // 读写各用一个句柄：读线程会长时间阻塞在 read_msg，
+        // 若与写方共用一把锁，set_vip 之类的写操作会被饿死 ——
+        // 这正是之前「HELLO 能到、SET_VIP 到不了」的根因。
+        let reader = stream.try_clone()?;
         println!("[lan] 已并入共享网卡（网络 {net}）");
-        Ok(Self { stream })
+        Ok(Self {
+            reader: Mutex::new(reader),
+            writer: Mutex::new(stream),
+            tap_name: std::env::var("VEYRA_LAN_TAP")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| "lan0".to_string()),
+        })
     }
 
-    pub fn set_vip(&mut self, vip: &str) -> std::io::Result<()> {
+    pub fn set_vip(&self, vip: &str) -> std::io::Result<()> {
         let mut v = vec![MSG_SET_VIP];
         v.extend_from_slice(vip.as_bytes());
-        self.stream.write_all(&pack(&v))
+        self.writer.lock().map_err(|_| std::io::Error::other("锁中毒"))?.write_all(&pack(&v))
     }
 
-    pub fn send_frame(&mut self, frame: &[u8]) -> std::io::Result<()> {
+    pub fn send_frame(&self, frame: &[u8]) -> std::io::Result<()> {
         let mut v = Vec::with_capacity(frame.len() + 1);
         v.push(MSG_FROM_MEMBER);
         v.extend_from_slice(frame);
-        self.stream.write_all(&pack(&v))
+        self.writer.lock().map_err(|_| std::io::Error::other("锁中毒"))?.write_all(&pack(&v))
     }
 
     /// 收一个发给本网络的帧（非阻塞，无数据返回 WouldBlock）。
-    pub fn recv_frame(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+    pub fn recv_frame(&self, buf: &mut [u8]) -> std::io::Result<usize> {
         // 必须阻塞读：TCP 是字节流，非阻塞下 read_exact 可能只读到半条消息，
-        // 剩下的字节留在流里，之后所有消息都会错位（Linux 用数据报是原子的，没这问题）
-        let msg = read_msg(&mut self.stream)?;
+        // 剩下的字节留在流里，之后所有消息都会错位。
+        // 只锁 reader，写方用 writer，两者互不影响。
+        let mut rd = self.reader.lock().map_err(|_| std::io::Error::other("锁中毒"))?;
+        let msg = read_msg(&mut *rd)?;
         if msg.len() < 2 || msg[0] != MSG_TO_MEMBER {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

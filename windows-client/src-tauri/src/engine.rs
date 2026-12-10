@@ -156,17 +156,14 @@ pub static LOOP_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 #[derive(Clone)]
 enum FrameSink {
     Tun(std::sync::Arc<Wintun>),
-    Bridge(std::sync::Arc<std::sync::Mutex<crate::lan::Bridge>>),
+    Bridge(std::sync::Arc<crate::lan::Bridge>),
 }
 
 impl FrameSink {
     fn send(&self, pkt: &[u8]) -> bool {
         match self {
             FrameSink::Tun(w) => w.send(pkt),
-            FrameSink::Bridge(b) => match b.lock() {
-                Ok(mut br) => br.send_frame(pkt).is_ok(),
-                Err(_) => false,
-            },
+            FrameSink::Bridge(b) => b.send_frame(pkt).is_ok(),
         }
     }
 }
@@ -751,7 +748,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
         Some(port) => match crate::lan::Bridge::connect(port, &cfg.net) {
             Ok(b) => {
                 log_line(&format!("[{}] 已并入共享网卡（端口 {port}）", cfg.net));
-                FrameSink::Bridge(std::sync::Arc::new(std::sync::Mutex::new(b)))
+                FrameSink::Bridge(std::sync::Arc::new(b))
             }
             Err(e) => {
                 log_line(&format!("[{}] 接入汇聚进程失败: {e}", cfg.net));
@@ -851,8 +848,8 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                 }
                 FrameSink::Bridge(b) => {
                     let mut buf = vec![0u8; 65536];
-                    match b.lock().map(|mut br| br.recv_frame(&mut buf)) {
-                        Ok(Ok(n)) => {
+                    match b.recv_frame(&mut buf) {
+                        Ok(n) => {
                             had = true;
                             if tx_w.send(buf[..n].to_vec()).is_err() {
                                 return;
@@ -1135,9 +1132,7 @@ let fatal = is_fatal_server_error(&e);
                                 my_vip = v.clone();
                                 // 告诉汇聚进程我是谁，否则它无法把单播路由到我
                                 if let FrameSink::Bridge(b) = &sink {
-                                    if let Ok(mut br) = b.lock() {
-                                        let _ = br.set_vip(&my_vip);
-                                    }
+                                    let _ = b.set_vip(&my_vip);
                                     log_line(&format!("[{}] 共享网卡地址 {}", cfg.net, my_vip));
                                 }
                                 let mut c = std::process::Command::new("netsh");
@@ -1185,11 +1180,9 @@ let fatal = is_fatal_server_error(&e);
                     // 把本网络所有对端的虚拟地址也报给汇聚进程：
                     // 只报自己的话，发往远端设备的帧会被当未知单播丢弃
                     if let FrameSink::Bridge(b) = &sink {
-                        if let Ok(mut br) = b.lock() {
-                            for pi in &list {
-                                if !pi.vip.is_empty() {
-                                    let _ = br.set_vip(&pi.vip);
-                                }
+                        for pi in &list {
+                            if !pi.vip.is_empty() {
+                                let _ = b.set_vip(&pi.vip);
                             }
                         }
                     }
