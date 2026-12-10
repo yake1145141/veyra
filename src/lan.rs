@@ -205,6 +205,8 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
 /// 一个成员进程持有的桥接句柄：替代直接读写网卡。
 pub struct Bridge {
     sock: UnixDatagram,
+    /// 共享网卡名（成员要往它上面加自己的虚拟 IP）
+    tap_name: String,
 }
 
 impl Bridge {
@@ -219,8 +221,12 @@ impl Bridge {
         let mut hello = vec![MSG_HELLO];
         hello.extend_from_slice(net.as_bytes());
         sock.send(&hello)?;
-        println!("[lan] 已并入汇聚网卡（网络 {net}）");
-        Ok(Self { sock })
+        let tap_name = std::env::var("VEYRA_LAN_TAP")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "lan0".to_string());
+        println!("[lan] 已并入汇聚网卡 {tap_name}（网络 {net}）");
+        Ok(Self { sock, tap_name })
     }
 
     /// 把网卡上要发的帧交给汇聚进程。
@@ -245,6 +251,11 @@ impl Bridge {
 
     pub fn fd(&self) -> i32 {
         self.sock.as_raw_fd()
+    }
+
+    /// 共享网卡名
+    pub fn tap_name(&self) -> &str {
+        &self.tap_name
     }
 }
 

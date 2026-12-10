@@ -142,6 +142,13 @@ fn client_cfg_path() -> String {
 
 /// 私钥文件路径：与 device.json 同目录，但单独存放。
 fn identity_key_path() -> String {
+    // 多实例/多设备测试：身份私钥路径跟随 VEYRA_DEVICE_FILE 一起变，
+    // 否则两个实例会派生同一个设备码（设备码来自公钥，不是设备文件）
+    if let Ok(p) = std::env::var("VEYRA_DEVICE_FILE") {
+        if !p.trim().is_empty() {
+            return format!("{}.identity", p.trim());
+        }
+    }
     let d = device_path();
     let dir = std::path::Path::new(&d)
         .parent()
@@ -730,7 +737,14 @@ impl Sink {
     fn name(&self) -> &str {
         match self {
             Sink::Tap(d) => &d.name,
-            Sink::Bridge(_) => "lan",
+            Sink::Bridge(b) => b.tap_name(),
+        }
+    }
+    /// 掩码前缀：独占网卡按网络划 /24；共享网卡用大一统的 /10
+    fn prefix(&self) -> u8 {
+        match self {
+            Sink::Tap(_) => 24,
+            Sink::Bridge(_) => 10,
         }
     }
 }
@@ -1148,7 +1162,7 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                             if let Some(v) = your_vip {
                                 if my_vip.is_empty() {
                                     my_vip = v;
-                                    let _ = tap::add_addr(dev.name(), &format!("{my_vip}/24"));
+                                    let _ = tap::add_addr(dev.name(), &format!("{my_vip}/{}", dev.prefix()));
                                     println!("[tap] 虚拟 IP {my_vip}");
                                 }
                             }
