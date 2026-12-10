@@ -131,9 +131,9 @@ class VeyraVpnService : VpnService() {
             val builder = Builder()
                 .setSession("Veyra")
                 .setMtu(1400)
-                .addAddress(vip, 24)
+                .addAddress(vip, 10)
                 // 虚拟网络固定在 100.64.0.0/16，只把这一段路由进隧道
-                .addRoute("100.64.0.0", 16)
+                .addRoute("100.64.0.0", 10)
                 .addDnsServer("223.5.5.5")
                 .addDnsServer("119.29.29.29")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
