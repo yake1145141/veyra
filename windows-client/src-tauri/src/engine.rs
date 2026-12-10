@@ -180,6 +180,25 @@ fn spawn_engine_stats(net: String) {
     });
 }
 
+
+/// 对端 VIP 集合不变时不重复上报（与 Linux 客户端同一策略）。
+fn vips_changed(vips: &[String]) -> bool {
+    static LAST: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    let m = LAST.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    let mut cur: Vec<String> = vips.iter().filter(|v| !v.is_empty()).cloned().collect();
+    cur.sort();
+    cur.dedup();
+    let mut g = match m.lock() {
+        Ok(g) => g,
+        Err(_) => return true,
+    };
+    if *g == cur {
+        return false;
+    }
+    *g = cur;
+    true
+}
+
 #[derive(Clone)]
 enum FrameSink {
     Tun(std::sync::Arc<Wintun>),
@@ -1212,9 +1231,10 @@ let fatal = is_fatal_server_error(&e);
                     // 把本网络所有对端的虚拟地址也报给汇聚进程：
                     // 只报自己的话，发往远端设备的帧会被当未知单播丢弃
                     if let FrameSink::Bridge(b) = &sink {
-                        for pi in &list {
-                            if !pi.vip.is_empty() {
-                                let _ = b.set_vip(&pi.vip);
+                        let vips: Vec<String> = list.iter().map(|pi| pi.vip.clone()).collect();
+                        if vips_changed(&vips) {
+                            for v in vips.iter().filter(|v| !v.is_empty()) {
+                                let _ = b.set_vip(v);
                             }
                         }
                     }

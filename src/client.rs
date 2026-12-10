@@ -1174,9 +1174,11 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                             // 只报自己的话，汇聚只知道本机成员，发往远端设备的
                             // 帧会被当成未知单播丢弃，跨主机就不通。
                             if let Sink::Bridge(b) = &dev {
-                                for pi in &list {
-                                    if !pi.vip.is_empty() {
-                                        let _ = b.set_vip(&pi.vip);
+                                let vips: Vec<String> =
+                                    list.iter().map(|pi| pi.vip.clone()).collect();
+                                if vips_changed(&vips) {
+                                    for v in vips.iter().filter(|v| !v.is_empty()) {
+                                        let _ = b.set_vip(v);
                                     }
                                 }
                             }
@@ -1370,6 +1372,29 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
             }
         }
     }
+}
+
+
+/// 对端 VIP 集合不变时不重复上报。
+///
+/// 服务端每约 2 秒下发一次对端列表，若每次都把整份地址表重报给汇聚进程，
+/// 汇聚每收一条都要查表、加锁、打日志——这正是吞吐周期性抖动的来源。
+fn vips_changed(vips: &[String]) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    static LAST: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    let m = LAST.get_or_init(|| Mutex::new(Vec::new()));
+    let mut cur: Vec<String> = vips.iter().filter(|v| !v.is_empty()).cloned().collect();
+    cur.sort();
+    cur.dedup();
+    let mut g = match m.lock() {
+        Ok(g) => g,
+        Err(_) => return true,
+    };
+    if *g == cur {
+        return false;
+    }
+    *g = cur;
+    true
 }
 
 fn deliver(dev: &mut Sink, mac_table: &mut HashMap<[u8; 6], u32>, f: &wire::Frame) {
