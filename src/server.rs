@@ -656,6 +656,7 @@ fn fed_import(inner: &Shared, v: &serde_json::Value) -> serde_json::Value {
     let mut merged_nets = 0usize;
     let mut added_devices = 0usize;
     let mut skipped_legacy = 0usize;
+    let mut adopted_creds = 0usize;
 
     let mut g = inner.lock().unwrap();
     for (name, nv) in obj {
@@ -741,6 +742,18 @@ fn fed_import(inner: &Shared, v: &serde_json::Value) -> serde_json::Value {
             }
             Some(local) => {
                 merged_nets += 1;
+                // 本地是 0.6.5 遗留的空凭据、远端有合法凭据时，采用远端的。
+                //
+                // 空 verify_key 会让 1.0+ 客户端一律被拒（「验证密钥已损坏」），
+                // 属于严格更差的状态，覆盖它不会弄坏任何可用配置。
+                // 同名的老记录因此能被「升级」成可用的现代网络。
+                if local.verify_key.is_empty() && !vk.is_empty() {
+                    local.verify_key = vk.clone();
+                    adopted_creds += 1;
+                }
+                if local.salt.is_empty() && !salt.is_empty() {
+                    local.salt = salt.clone();
+                }
                 if !local.salt.is_empty() && local.salt != salt {
                     // 同名网络盐不同：两台各自独立创建过，保留本地
                     eprintln!("[fed] 网络 {name} 盐不一致，保留本地");
@@ -845,6 +858,7 @@ fn fed_import(inner: &Shared, v: &serde_json::Value) -> serde_json::Value {
         "merged_nets": merged_nets,
         "added_devices": added_devices,
         "skipped_legacy": skipped_legacy,
+        "adopted_creds": adopted_creds,
         "added_peers": added_peers,
         "total_nets": total,
     })
@@ -881,6 +895,32 @@ fn alloc_cidr(nets: &BTreeMap<String, Network>) -> u8 {
         }
     }
     0
+}
+
+/// 按设备码确定性地算出全局虚拟 IP。
+///
+/// 关键性质：
+///  * 与网络无关 —— 同一设备加入任何网络都得到同一个地址
+///  * 确定性     —— 两台服务器各自计算，不需要协调分配
+///  * 分散在 100.64.0.0/10（约 419 万个可用地址）
+///
+/// 用 FNV-1a 而不是加密哈希：这里只需要均匀分散，不需要抗碰撞攻击。
+fn vip_for_device(device: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in device.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    // 再混一轮，避免短设备码低位分布不均
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^= h >> 33;
+
+    // 100.64.0.0/10：第二段 64..127，第三段 0..255，第四段 1..254
+    let a = 64 + (h % 64) as u8;
+    let b = ((h / 64) % 256) as u8;
+    let c = ((h / 16384) % 254) as u8 + 1;
+    format!("100.{a}.{b}.{c}")
 }
 
 fn next_vip(net: &mut Network) -> Option<u8> {
@@ -1552,19 +1592,14 @@ fn handle_reg(
     let name = if a.name.trim().is_empty() { a.device } else { a.name };
     let name = name.to_string();
 
-    // 分配 VIP（长期绑定）
-    let vip_last = {
-        let n = g.nets.get_mut(net).unwrap();
-        if let Some(v) = n.vip_of.get(a.device) {
-            *v
-        } else {
-            let v = next_vip(&mut *n).unwrap_or(2);
-            n.vip_of.insert(a.device.to_string(), v);
-            v
-        }
-    };
-    let cidr = netref.cidr;
-    let vip = format!("100.64.{cidr}.{vip_last}");
+    // 虚拟 IP 由设备码全局确定：同一设备在任何网络、任何官方服务器上
+    // 都是同一个地址，加入新网络不会改变已有 IP。
+    // 仍然把它记进 vip_of，便于管理接口展示与向后兼容。
+    let vip = vip_for_device(&a.device);
+    if let Some(n) = g.nets.get_mut(net) {
+        let last: u8 = vip.rsplit('.').next().and_then(|x| x.parse().ok()).unwrap_or(2);
+        n.vip_of.insert(a.device.to_string(), last);
+    }
 
     // 复用或新建 peer
     let existing = g.peers.values().any(|p| p.device == a.device && p.net == net);

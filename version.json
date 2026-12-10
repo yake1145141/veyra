@@ -1,8 +1,8 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "protocol": 2,
   "released": "2026-12-04",
-  "notes": "1.1.1：官方客户端内置更新源，自动更新真正可用（自建部署仍可用 VEYRA_UPDATE_BASE 覆盖或关闭）。其余同 1.1.0：跨服端点同步、按出口位置自动选服。",
+  "notes": "1.1.2：修复自动选服与指纹钉扎冲突导致「服务端身份不匹配」。指纹现在与服务器地址绑定，换服不再误报；已固定指纹的用户不会被静默切服。",
   "base": "https://veyra.axzt.top",
   "_comment_artifacts": "只列出本次实际构建并校验过的产物。未构建的目标不在此列出，避免给出无法下载或校验失败的链接。详见 FINAL_1.0.0_REPORT.md 的『未完成』一节。",
   "windows": {
@@ -19,7 +19,7 @@
       },
       "portable": {
         "size": 6061568,
-        "sha256": "f24d72e6644cc8e632e6eba5d4046f5ade8652cc7a7a75a1568c9d82f2818ed0",
+        "sha256": "dd8e4f355d3f6069798eb554352766b269de5c9a80f4c4a76b8eb9c4c8fbd587",
         "url": "/download/veyra-win-x64.exe",
         "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放在同一目录"
       }
@@ -38,7 +38,7 @@
     },
     "arm64": {
       "size": 1790504,
-      "sha256": "d3c8098fcc851bf94bd17611f63680de94a9c4bb25d32f623b6843e34b80dc2c",
+      "sha256": "ac4fa2522cb350a4b6c2523f22fd73f01ee8c7cb94d4d8bfa6dc4c0112a6a570",
       "url": "/download/veyra-linux-arm64"
     },
     "_comment": "musl 静态链接，不依赖目标机 glibc 版本"

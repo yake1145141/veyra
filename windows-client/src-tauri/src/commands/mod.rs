@@ -207,7 +207,14 @@ pub async fn connect(
         .unwrap_or_else(|| {
             // 没显式给地址时，按出口位置选官方节点；
             // 但用户自己配过服务器（自建部署）就绝不改动。
-            if crate::config::should_auto_pick(&settings.server, settings.server_auto) {
+            // edition_auto_pick_disabled
+            if false
+                && crate::config::can_auto_pick(
+                &settings.server,
+                settings.server_auto,
+                &settings.server_fingerprint,
+            )
+            {
                 if let Some(auto) = crate::config::recommend_server() {
                     eprintln!("[sup] 已按出口位置自动选择服务器：{auto}");
                     return auto;
@@ -273,6 +280,7 @@ pub async fn connect(
     // 注意取 inner() 的 Arc 而不是 State 本身：闭包要 'static，
     // State<'a, _> 带着命令的生命周期，不能跨线程长期持有。
     let st_fp: std::sync::Arc<crate::state::AppState> = state.inner().clone();
+    let fp_addr_for_cb = sup.clone();
     let on_new_fingerprint: std::sync::Arc<dyn Fn(String) + Send + Sync> =
         std::sync::Arc::new(move |fp: String| {
             if let Ok(mut s) = st_fp.settings.lock() {
@@ -280,12 +288,22 @@ pub async fn connect(
                     return;
                 }
                 s.server_fingerprint = fp.clone();
+                // 同时记下这个指纹属于哪台服务器，换服后不能再拿它校验
+                s.server_fingerprint_addr = fp_addr_for_cb.clone();
                 let snapshot = s.clone();
                 drop(s);
                 let _ = snapshot.save();
             }
             crate::logs::record(&format!("[sup] 已记住服务端指纹 {fp}"));
         });
+
+    // 指纹必须与地址配对：换了服务器就不能拿旧指纹去校验，
+    // 否则自动选服一旦切到另一台就报「服务端身份不匹配」。
+    let pinned_fp = crate::config::pinned_fingerprint(
+        &sup,
+        &settings.server_fingerprint,
+        &settings.server_fingerprint_addr,
+    );
 
     let cfg = Start {
         net: net.clone(),
@@ -295,11 +313,7 @@ pub async fn connect(
         name: settings.name.clone(),
         adapter: adapter.clone(),
         port,
-        fingerprint: if settings.server_fingerprint.trim().is_empty() {
-            None
-        } else {
-            Some(settings.server_fingerprint.clone())
-        },
+        fingerprint: pinned_fp,
         forward_secrecy: settings.forward_secrecy,
         on_new_fingerprint: Some(on_new_fingerprint),
     };

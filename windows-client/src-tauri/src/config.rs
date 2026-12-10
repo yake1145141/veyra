@@ -13,7 +13,25 @@ use std::path::PathBuf;
 ///
 /// 只在用户从未配置过服务器时使用。用户可以随时在设置里改成任何自建地址，
 /// 因此这是**默认值而不是硬编码限制**。
-pub const DEFAULT_SERVER: &str = "38.175.202.200:7777";
+/// 内置服务器：随编译版本变化。
+///
+/// 海外版与国内版是两个独立产品，各连自己的服务器，互不互通。
+pub fn default_server() -> &'static str {
+    if matches!(option_env!("VEYRA_EDITION"), Some("cn")) {
+        "150.242.246.20:7777"
+    } else {
+        "38.175.202.200:7777"
+    }
+}
+
+/// 当前版本标识，用于界面展示与日志。
+pub fn edition() -> &'static str {
+    if matches!(option_env!("VEYRA_EDITION"), Some("cn")) {
+        "国内版"
+    } else {
+        "海外版"
+    }
+}
 
 fn d_true() -> bool {
     true
@@ -63,7 +81,29 @@ pub fn recommend_server() -> Option<String> {
 /// 只有「开着自动」并且「用户没改过地址」时才为真：
 /// 用户填过自己的服务器（自建部署），就必须一直用他的。
 pub fn should_auto_pick(server: &str, auto: bool) -> bool {
-    auto && (server.trim().is_empty() || server.trim() == DEFAULT_SERVER)
+    auto && (server.trim().is_empty() || server.trim() == default_server())
+}
+
+/// 自动选服是否真的可以执行。
+///
+/// 除地址条件外，还要求**尚未固定过指纹**：
+/// 一旦固定过，说明用户已经成功连过某台服务器，再静默切换到另一台
+/// 会换掉他的虚拟 IP 与设备注册，属于意外行为。
+pub fn can_auto_pick(server: &str, auto: bool, fingerprint: &str) -> bool {
+    should_auto_pick(server, auto) && fingerprint.trim().is_empty()
+}
+
+/// 取某地址对应的已固定指纹。
+///
+/// 只有记录指纹时的地址与当前地址一致才返回；否则视为新服务器，走 TOFU。
+pub fn pinned_fingerprint(addr: &str, fp: &str, fp_addr: &str) -> Option<String> {
+    if fp.trim().is_empty() {
+        return None;
+    }
+    if !fp_addr.trim().is_empty() && fp_addr.trim() != addr.trim() {
+        return None;
+    }
+    Some(fp.trim().to_string())
 }
 
 
@@ -152,6 +192,12 @@ pub struct Settings {
     /// 服务端被替换、或中间人换了一张证书时指纹会变，此时拒绝连接。
     #[serde(default)]
     pub server_fingerprint: String,
+    /// 上面的指纹是在哪台服务器上记录的（host:port）。
+    ///
+    /// 指纹必须和自己对应的地址一起用：换了服务器就是另一台机器，
+    /// 拿旧指纹去校验必然失败。为空表示还没固定过任何指纹。
+    #[serde(default)]
+    pub server_fingerprint_addr: String,
     /// 是否按出口位置自动选择官方服务器。
     /// 用户手填过地址（自建部署）时应为 false，绝不覆盖。
     #[serde(default = "d_true")]
@@ -178,7 +224,7 @@ impl Default for Settings {
             animations: true,
             // 内置默认服务器。用户可在「设置 → 服务器」里改成任何自建地址，
             // 这是默认值而不是唯一选项。
-            server: DEFAULT_SERVER.into(),
+            server: default_server().into(),
             server_auto: true,
             backup_servers: Vec::new(),
             udp_port: 0,
@@ -186,6 +232,7 @@ impl Default for Settings {
             theme: "system".into(),
             auto_check_update: true,
             server_fingerprint: String::new(),
+            server_fingerprint_addr: String::new(),
             forward_secrecy: true,
         }
     }
