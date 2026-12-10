@@ -2,7 +2,7 @@
   "version": "1.2.0",
   "protocol": 2,
   "released": "2026-12-11",
-  "notes": "1.2.0：大局域网。一台设备只用一张虚拟网卡，加入的所有网络共用它；在所有网络里使用同一个虚拟 IP，加入新网络不再改变 IP、也不再新增网卡。网络之间仍靠名称和密码隔离。跨主机实测延迟 55~59ms、0% 丢包。同时修复汇聚进程的并发缺陷、按地址路由失效导致帧被广播到所有网络（破坏隔离）、以及 Android 启动即崩溃等问题。",
+  "notes": "1.2.0：大局域网。一台设备只用一张虚拟网卡，加入的所有网络共用它；在所有网络里使用同一个虚拟 IP，加入新网络不再改变 IP、也不再新增网卡。网络之间仍靠名称和密码隔离。跨主机实测延迟 55~59ms、0% 丢包。国内版与海外版已彻底分开：产物、安装脚本、自动更新清单各自独立。",
   "base": "https://veyra.axzt.top",
   "_comment_artifacts": "只列出实际构建并校验过的产物。未构建的目标不在此列出，避免给出无法下载或校验失败的链接。",
   "windows": {
@@ -60,18 +60,18 @@
       "windows": {
         "x64": {
           "url": "/download/veyra-win-x64-cn.exe?v=1200",
-          "size": 6136832,
-          "sha256": "c8c549f3187a3352ead5fcd10e82e14729d96fcfa36f81ccebd3614414bc1e0e",
+          "size": 6136320,
+          "sha256": "bba30cb936010ac76ff5e6b014a6fdde9f46dd7c6949e6edd79ade8e8baa32a9",
           "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
           "installer": {
-            "size": 2198455,
-            "sha256": "e401b0d86167914d9b733f526a8207c61df72751bccccaafbf1d8aee33a64902",
+            "size": 2199579,
+            "sha256": "c019eed10970cbba17f4fa66b1a01d40e1fdeb57173a1c36551209af789895e0",
             "url": "/download/Veyra_1.2.0_x64-cn-setup.exe?v=1200",
             "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时"
           },
           "portable": {
-            "size": 6136832,
-            "sha256": "c8c549f3187a3352ead5fcd10e82e14729d96fcfa36f81ccebd3614414bc1e0e",
+            "size": 6136320,
+            "sha256": "bba30cb936010ac76ff5e6b014a6fdde9f46dd7c6949e6edd79ade8e8baa32a9",
             "url": "/download/veyra-win-x64-cn.exe?v=1200",
             "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放同一目录"
           }
@@ -79,8 +79,8 @@
       },
       "linux": {
         "amd64": {
-          "size": 2216296,
-          "sha256": "ccb87f822f057c0c3e7d29c812f123e003badbc7de17fa1c9248dbe281ac6c2b",
+          "size": 2215800,
+          "sha256": "c316e476922302914eff00ae03aeb5a943f1273d6dadf5fa53eecebcf0926ac0",
           "url": "/download/veyra-linux-cn-amd64?v=1200"
         },
         "arm64": {
@@ -99,18 +99,18 @@
       "windows": {
         "x64": {
           "url": "/download/veyra-win-x64-intl.exe?v=1200",
-          "size": 6136832,
-          "sha256": "104304bc0bc2d76cd81c8a083f81628a6dbf6793c086b338c45364cc5575fb80",
+          "size": 6136320,
+          "sha256": "a7d3a1a65f446411cdfe8457ec8a2d19430d2bab655769dfa554c25f10e44878",
           "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
           "installer": {
-            "size": 2198417,
-            "sha256": "318b6e373ae8fb8c7e02c30a1c41c49c4ebf5c6f454995c1f9de5739ab66cfd8",
+            "size": 2199532,
+            "sha256": "84f45a85194c897e24a374c058c983f05bae2cf2545e6d5d8ff1b3dfab258c67",
             "url": "/download/Veyra_1.2.0_x64-intl-setup.exe?v=1200",
             "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时"
           },
           "portable": {
-            "size": 6136832,
-            "sha256": "104304bc0bc2d76cd81c8a083f81628a6dbf6793c086b338c45364cc5575fb80",
+            "size": 6136320,
+            "sha256": "a7d3a1a65f446411cdfe8457ec8a2d19430d2bab655769dfa554c25f10e44878",
             "url": "/download/veyra-win-x64-intl.exe?v=1200",
             "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放同一目录"
           }
@@ -118,8 +118,8 @@
       },
       "linux": {
         "amd64": {
-          "size": 2216296,
-          "sha256": "66f80fa5cbb5b23e46ceed48dcdb8322d1511ca9aaf5f48fe98a55a391970631",
+          "size": 2215800,
+          "sha256": "6f76fca73bae88bf7eccfc2084a986e20fc420a6a141f30e79c5677ffe245a24",
           "url": "/download/veyra-linux-intl-amd64?v=1200"
         },
         "arm64": {

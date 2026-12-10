@@ -741,6 +741,13 @@ impl Sink {
         }
     }
     /// 掩码前缀：独占网卡按网络划 /24；共享网卡用大一统的 /10
+    /// 设置底层是否非阻塞。桥接端本就非阻塞，只有独占网卡需要。
+    fn set_nonblocking(&self, on: bool) -> Result<()> {
+        match self {
+            Sink::Tap(d) => d.set_nonblocking(on),
+            Sink::Bridge(_) => Ok(()),
+        }
+    }
     fn prefix(&self) -> u8 {
         match self {
             Sink::Tap(_) => 24,
@@ -766,6 +773,10 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
     let mtu = cfg.node.mtu;
     if let Sink::Tap(_) = dev {
         tap::up(dev.name(), mtu)?;
+        // 必须非阻塞：主循环用 poll 同时等「网卡」与「UDP」，
+        // 网卡若是阻塞读，进程会卡在等网卡上，永远处理不到服务端的回复，
+        // 表现就是「KDF 完成后拿不到虚拟 IP」。
+        dev.set_nonblocking(true)?;
         println!("[tap] {} ({:?}) 已起 mtu={}", dev.name(), mode, mtu);
     }
 

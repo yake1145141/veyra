@@ -127,6 +127,7 @@ pub struct PeerInfo {
     pub id: u32,
     pub device: String,
     pub name: String,
+    #[serde(default)]
     pub vip: String,
     pub addr: String,
     #[serde(default)]
