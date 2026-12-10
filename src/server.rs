@@ -520,6 +520,208 @@ fn load(inner: &mut Inner, dir: &str, identity: &ServerIdentity) {
     }
 }
 
+/// 导出全部网络状态，供另一台服务器同步。
+///
+/// 只导出「组网必需」的字段：盐与 verify_key（否则口令校验不一致）、
+/// 设备登记（防止冒名）、VIP 绑定（避免两台各分到同一个 IP）、封禁表。
+fn fed_export(inner: &Shared) -> serde_json::Value {
+    let g = inner.lock().unwrap();
+    let mut nets = serde_json::Map::new();
+    for (name, n) in g.nets.iter() {
+        let mut devices = serde_json::Map::new();
+        for (code, e) in n.devices.iter() {
+            devices.insert(
+                code.clone(),
+                serde_json::json!({
+                    "pubkey": e.pubkey,
+                    "revoked": e.revoked,
+                    "first_seen": e.first_seen,
+                }),
+            );
+        }
+        let mut vip_of = serde_json::Map::new();
+        for (k, v) in n.vip_of.iter() {
+            vip_of.insert(k.clone(), serde_json::json!(v));
+        }
+        nets.insert(
+            name.clone(),
+            serde_json::json!({
+                "salt": n.salt,
+                "verify_key": n.verify_key,
+                "cidr": n.cidr,
+                "owner": n.owner,
+                "banned": n.banned.iter().cloned().collect::<Vec<_>>(),
+                "vip_of": vip_of,
+                "devices": devices,
+            }),
+        );
+    }
+    serde_json::json!({ "ok": true, "count": g.nets.len(), "nets": nets })
+}
+
+/// 把另一台服务器的网络状态合并进来。
+///
+/// 合并策略是「只增不减」：已有的盐、verify_key、VIP 绑定一律不覆盖。
+/// 跨服务器改密码会导致两台盐不一致，那种情况各服务器各自维护，
+/// 不在这里强行同步，避免把能用的一方弄坏。
+fn fed_import(inner: &Shared, v: &serde_json::Value) -> serde_json::Value {
+    let Some(obj) = v.get("nets").and_then(|x| x.as_object()) else {
+        return serde_json::json!({ "err": "缺少 nets 对象" });
+    };
+    let mut added_nets = 0usize;
+    let mut merged_nets = 0usize;
+    let mut added_devices = 0usize;
+    let mut skipped_legacy = 0usize;
+
+    let mut g = inner.lock().unwrap();
+    for (name, nv) in obj {
+        let Some(no) = nv.as_object() else { continue };
+        let salt = no.get("salt").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let vk = no.get("verify_key").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        // 1.0.0 注册时必须用 verify_key 校验口令、用 salt 派生密钥。
+        // 0.6.5 及更早创建的网络这两个字段常为空（实测 83 个里有 66 个），
+        // 同步过来也用不了：客户端会被「验证密钥已损坏」挡住。
+        // 与其让用户看到误导性错误，不如不同步，让客户端按「网络不存在」重建。
+        let vk_ok = hex::decode(vk.trim()).map(|v| v.len() == 32).unwrap_or(false);
+        let salt_ok = hex::decode(salt.trim()).map(|v| v.len() == 16).unwrap_or(false);
+        if !vk_ok || !salt_ok {
+            skipped_legacy += 1;
+            continue;
+        }
+
+        match g.nets.get_mut(name) {
+            None => {
+                let cidr_raw = no.get("cidr").and_then(|x| x.as_u64()).unwrap_or(0);
+                let cidr = if cidr_raw == 0 || cidr_raw > 255 {
+                    alloc_cidr(&g.nets)
+                } else {
+                    cidr_raw as u8
+                };
+                let owner = no.get("owner").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let mut devices = BTreeMap::new();
+                if let Some(d) = no.get("devices").and_then(|x| x.as_object()) {
+                    for (code, dv) in d {
+                        let Some(dov) = dv.as_object() else { continue };
+                        devices.insert(
+                            code.clone(),
+                            DeviceEntry {
+                                pubkey: dov
+                                    .get("pubkey")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_string(),
+                                revoked: dov
+                                    .get("revoked")
+                                    .and_then(|x| x.as_bool())
+                                    .unwrap_or(false),
+                                first_seen: dov
+                                    .get("first_seen")
+                                    .and_then(|x| x.as_u64())
+                                    .unwrap_or(0),
+                            },
+                        );
+                    }
+                }
+                let banned: BTreeSet<String> = no
+                    .get("banned")
+                    .and_then(|x| x.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut vip_of = BTreeMap::new();
+                if let Some(vp) = no.get("vip_of").and_then(|x| x.as_object()) {
+                    for (k, vv) in vp {
+                        if let Some(n) = vv.as_u64() {
+                            if n > 0 && n < 255 {
+                                vip_of.insert(k.clone(), n as u8);
+                            }
+                        }
+                    }
+                }
+                g.nets.insert(
+                    name.clone(),
+                    Network {
+                        verify_key: vk,
+                        salt,
+                        cidr,
+                        owner,
+                        banned,
+                        vip_of,
+                        devices,
+                    },
+                );
+                added_nets += 1;
+            }
+            Some(local) => {
+                merged_nets += 1;
+                if !local.salt.is_empty() && local.salt != salt {
+                    // 同名网络盐不同：两台各自独立创建过，保留本地
+                    eprintln!("[fed] 网络 {name} 盐不一致，保留本地");
+                }
+                if let Some(d) = no.get("devices").and_then(|x| x.as_object()) {
+                    for (code, dv) in d {
+                        if local.devices.contains_key(code) {
+                            continue;
+                        }
+                        let Some(dov) = dv.as_object() else { continue };
+                        local.devices.insert(
+                            code.clone(),
+                            DeviceEntry {
+                                pubkey: dov
+                                    .get("pubkey")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_string(),
+                                revoked: dov
+                                    .get("revoked")
+                                    .and_then(|x| x.as_bool())
+                                    .unwrap_or(false),
+                                first_seen: dov
+                                    .get("first_seen")
+                                    .and_then(|x| x.as_u64())
+                                    .unwrap_or(0),
+                            },
+                        );
+                        added_devices += 1;
+                    }
+                }
+                if let Some(vp) = no.get("vip_of").and_then(|x| x.as_object()) {
+                    for (k, vv) in vp {
+                        if local.vip_of.contains_key(k) {
+                            continue;
+                        }
+                        if let Some(n) = vv.as_u64() {
+                            if n > 0 && n < 255 {
+                                local.vip_of.insert(k.clone(), n as u8);
+                            }
+                        }
+                    }
+                }
+                if let Some(b) = no.get("banned").and_then(|x| x.as_array()) {
+                    for x in b {
+                        if let Some(s) = x.as_str() {
+                            local.banned.insert(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let total = g.nets.len();
+    drop(g);
+    serde_json::json!({
+        "ok": true,
+        "added_nets": added_nets,
+        "merged_nets": merged_nets,
+        "added_devices": added_devices,
+        "skipped_legacy": skipped_legacy,
+        "total_nets": total,
+    })
+}
+
 fn save(inner: &Inner, dir: &str, identity: &ServerIdentity) {
     let payload = Persist { nets: inner.nets.clone() };
     let key = state_mac_key(identity);
@@ -1621,6 +1823,29 @@ fn admin_socket(path: &str, inner: Shared, state_dir: String, identity: Arc<Serv
                     }
                     None => serde_json::json!({ "err": "网络不存在" }).to_string(),
                 }
+            }
+            // 导出全部网络状态，供另一台服务器同步
+            "fed_export" => fed_export(&inner).to_string(),
+            // 合并另一台服务器推送来的网络状态，并立即落盘
+            "fed_import" => {
+                let res = fed_import(&inner, &v);
+                {
+                    let g = inner.lock().unwrap();
+                    save(&g, &state_dir, &identity);
+                }
+                res.to_string()
+            }
+            // 删除一个网络（运维清理用，例如测试残留或废弃网络）
+            "net_del" => {
+                let removed = {
+                    let mut g = inner.lock().unwrap();
+                    let ok = g.nets.remove(&net).is_some();
+                    if ok {
+                        save(&g, &state_dir, &identity);
+                    }
+                    ok
+                };
+                serde_json::json!({ "ok": removed, "net": net }).to_string()
             }
             _ => serde_json::json!({ "err": "未知命令" }).to_string(),
         };
