@@ -51,6 +51,8 @@ pub struct LanCfg {
     pub socket: String,
     /// 网卡名
     pub tap: String,
+    /// 给共享网卡配的地址（虚拟 IP），形如 100.99.191.94
+    pub addr: Option<String>,
 }
 
 /// 成员在网络里的登记信息。汇聚进程靠它反查「这个套接字是哪个网络」。
@@ -99,6 +101,15 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
     let mut dev = tap::TapDevice::open(&cfg.tap, tap::Mode::L3)?;
     tap::up(&dev.name, 1400)?;
     dev.set_nonblocking(false)?;
+    if let Some(a) = cfg.addr.as_deref() {
+        if !a.trim().is_empty() {
+            // 一张网卡承载整个 100.64.0.0/10，不再按网络划 /24
+            match tap::add_addr(&dev.name, &format!("{}/10", a.trim())) {
+                Ok(()) => println!("[lan] 地址 {}/10 已配置", a.trim()),
+                Err(e) => eprintln!("[lan] 配置地址失败: {e}"),
+            }
+        }
+    }
     println!("[lan] 单网卡 {} 已就绪（所有网络共用）", dev.name);
 
     let mut sw = LanSwitch::new();
