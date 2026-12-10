@@ -1,4 +1,4 @@
-# Veyra 1.1.0 发行说明
+# Veyra 1.1.1 发行说明
 
 ## 这是一个破坏性更新
 
@@ -97,10 +97,10 @@ relay_burst_s = 0.1
 
 | 平台 | 文件 | 状态 |
 |------|------|------|
-| Windows x64 安装包 | `Veyra_1.1.0_x64-setup.exe` | ✅ 已构建（NSIS，2.03 MB，**含 wintun.dll**） |
+| Windows x64 安装包 | `Veyra_1.1.1_x64-setup.exe` | ✅ 已构建（NSIS，2.03 MB，**含 wintun.dll**） |
 | Windows x64 绿色版 | `veyra-win-x64.exe` | ✅ 已构建（需同目录放 `wintun.dll` + `WebView2Loader.dll`） |
 | Windows x86 | `veyra-win-x86.exe` | ⚠️ 本机缺 i686 工具链，由 CI 产出 |
-| Android | `veyra-android-1.1.0.apk` | ✅ 已构建（**发布签名**） |
+| Android | `veyra-android-1.1.1.apk` | ✅ 已构建（**发布签名**） |
 | Linux amd64 | `veyra-linux-amd64` | ✅ 已构建（**musl 静态**，2,113,200 字节） |
 | Linux arm64 | `veyra-linux-arm64` | ✅ 已构建（**musl 静态**，1,738,968 字节） |
 | 服务端 | 与 Linux 客户端同一二进制 | ✅ 使用 `veyra supernode` 启动 |

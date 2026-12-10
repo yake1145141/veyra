@@ -7,11 +7,11 @@ Windows / Linux / Android 三端互通。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-lightgrey)
-![Release](https://img.shields.io/badge/release-v1.1.0-brightgreen)
+![Release](https://img.shields.io/badge/release-v1.1.1-brightgreen)
 
 **官网**：<https://veyra.axzt.top>
 **下载**：[GitHub Releases](https://github.com/yake1145141/veyra/releases/latest) · [官网下载页](https://veyra.axzt.top/download.html)
-**安装包**：[Windows](https://github.com/yake1145141/veyra/releases/latest/download/Veyra_1.1.0_x64-setup.exe) · [Android](https://github.com/yake1145141/veyra/releases/latest/download/veyra-android-1.1.0.apk) · [Linux](https://github.com/yake1145141/veyra/releases/latest/download/veyra-linux-amd64)
+**安装包**：[Windows](https://github.com/yake1145141/veyra/releases/latest/download/Veyra_1.1.1_x64-setup.exe) · [Android](https://github.com/yake1145141/veyra/releases/latest/download/veyra-android-1.1.1.apk) · [Linux](https://github.com/yake1145141/veyra/releases/latest/download/veyra-linux-amd64)
 
 ---
 
@@ -91,7 +91,7 @@ Veyra 的做法是：**你只需要一个网络名和一个密码**。
 
 **Windows**
 
-1. 下载 [Veyra_1.1.0_x64-setup.exe](https://veyra.axzt.top/download/Veyra_1.1.0_x64-setup.exe)
+1. 下载 [Veyra_1.1.1_x64-setup.exe](https://veyra.axzt.top/download/Veyra_1.1.1_x64-setup.exe)
 2. 运行安装包（需要管理员权限，因为要创建虚拟网卡）
 3. 打开 Veyra → 「网络」→「创建 / 加入网络」
 4. 填网络名、密码，点连接
@@ -107,7 +107,7 @@ veyra join 你的网络名 --password 你的密码
 
 **Android**
 
-下载 [APK](https://veyra.axzt.top/download/veyra-android-1.1.0.apk) 安装，首次连接时授权 VPN。
+下载 [APK](https://veyra.axzt.top/download/veyra-android-1.1.1.apk) 安装，首次连接时授权 VPN。
 
 ### 方式二：自己搭服务器
 
@@ -274,7 +274,7 @@ npx tauri build --target x86_64-pc-windows-gnu --bundles nsis
 | `src-tauri/target/<target>/release/veyra-desktop.exe` | 主程序 |
 | `.../release/wintun.dll` | Wintun 驱动（必需） |
 | `.../release/WebView2Loader.dll` | WebView2 加载器（必需） |
-| `.../release/bundle/nsis/Veyra_1.1.0_x64-setup.exe` | 安装包 |
+| `.../release/bundle/nsis/Veyra_1.1.1_x64-setup.exe` | 安装包 |
 
 > ⚠️ **必须用 `npx tauri build`，不要用 `cargo build --release`。**
 > 后者不会启用 `tauri/custom-protocol` 特性，Tauri 会当作开发模式去连

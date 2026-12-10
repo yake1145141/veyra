@@ -45,7 +45,13 @@ fn update_dir() -> PathBuf {
     d
 }
 
-/// 更新源。未设置 `VEYRA_UPDATE_BASE` 时返回空，**不发任何网络请求**。
+/// 官方更新源。
+///
+/// 官方分发的客户端默认从这里检查更新；自建部署可以用
+/// VEYRA_UPDATE_BASE 覆盖，设成空字符串则完全关闭检查。
+const OFFICIAL_UPDATE_BASE: &str = "https://veyra.axzt.top";
+
+/// 更新源。未设置 VEYRA_UPDATE_BASE 时用官方源，设成空则不发任何请求。
 pub fn update_bases() -> Vec<String> {
     match std::env::var("VEYRA_UPDATE_BASE") {
         Ok(v) => {
@@ -56,7 +62,7 @@ pub fn update_bases() -> Vec<String> {
                 vec![v]
             }
         }
-        Err(_) => Vec::new(),
+        Err(_) => vec![OFFICIAL_UPDATE_BASE.to_string()],
     }
 }
 
