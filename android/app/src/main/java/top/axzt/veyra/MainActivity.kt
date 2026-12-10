@@ -32,6 +32,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvIdentity: TextView
     private lateinit var list: RecyclerView
+    private lateinit var btnAdd: MaterialButton
+    private lateinit var tvNets: TextView
 
     private val ui = Handler(Looper.getMainLooper())
     private var lastSnap = Snapshot()
@@ -56,6 +58,11 @@ class MainActivity : AppCompatActivity() {
         etNet = findViewById(R.id.et_net)
         etPass = findViewById(R.id.et_pass)
         btnConnect = findViewById(R.id.btn_connect)
+        btnAdd = findViewById(R.id.btn_add)
+        tvNets = findViewById(R.id.tv_nets)
+        btnAdd.setOnClickListener { onAddNet() }
+        tvNets.setOnClickListener { onRemoveNet() }
+        refreshNets()
         tvStatus = findViewById(R.id.tv_status)
         tvIdentity = findViewById(R.id.tv_identity)
         list = findViewById(R.id.list)
@@ -174,6 +181,70 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------- 列表交互
+
+    /** 已配置的网络列表，来自 prefs.netsSpec（形如 a:p;b:p）。 */
+    private fun netsList(): MutableList<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        for (part in prefs.netsSpec.split(';')) {
+            val t = part.trim()
+            if (t.isEmpty()) continue
+            val i = t.indexOf(':')
+            if (i <= 0) continue
+            out.add(t.substring(0, i) to t.substring(i + 1))
+        }
+        return out
+    }
+
+    private fun saveNets(list: List<Pair<String, String>>) {
+        prefs.netsSpec = list.joinToString(";") { "${it.first}:${it.second}" }
+        refreshNets()
+    }
+
+    private fun refreshNets() {
+        val list = netsList()
+        tvNets.text = if (list.isEmpty()) {
+            "尚未添加网络（也可直接用上面的名称和密码连接单个网络）"
+        } else {
+            "已配置 ${list.size} 个网络，点按可移除：\n" +
+                list.joinToString("\n") { "· ${it.first}" }
+        }
+    }
+
+    private fun onAddNet() {
+        val n = etNet.text?.toString()?.trim().orEmpty()
+        val p = etPass.text?.toString().orEmpty()
+        if (n.isEmpty() || p.isEmpty()) {
+            toast("网络名和密码都不能为空")
+            return
+        }
+        val list = netsList()
+        if (list.any { it.first == n }) {
+            toast("该网络已在列表中")
+            return
+        }
+        list.add(n to p)
+        saveNets(list)
+        toast("已添加 $n，共 ${list.size} 个网络")
+    }
+
+    private fun onRemoveNet() {
+        val list = netsList()
+        if (list.isEmpty()) {
+            toast("列表为空")
+            return
+        }
+        val names = list.map { it.first }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("点选要移除的网络")
+            .setItems(names) { _, idx ->
+                val rm = list.removeAt(idx)
+                saveNets(list)
+                toast("已移除 ${rm.first}")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     private fun onRowTapped(row: Row) {
         when (row) {
             is Row.Member -> showPeerMenu(row.peer)

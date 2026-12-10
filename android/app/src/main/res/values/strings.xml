@@ -5,4 +5,5 @@
     <string name="hint_pass">网络密码</string>
     <string name="connect">连接</string>
     <string name="not_connected">未连接</string>
+    <string name="add_net">添加到网络列表</string>
 </resources>
