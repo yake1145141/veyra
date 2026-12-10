@@ -300,6 +300,190 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
     }
 }
 
+
+// ---------------------------------------------------------------- 进程内通道
+//
+// 实测：旧的「汇聚进程 + TCP 回环」方案比独占网卡多出约 360ms 延迟
+// （独占 55ms vs 桥接 417ms），全部来自进程边界与数据拷贝。
+//
+// 这里把汇聚逻辑搬进调用进程：引擎线程与网卡同进程，帧走内存通道。
+// Android 端一直就是这个结构（Hub + 管道），所以没有该问题。
+
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+struct LocalHub {
+    sw: LanSwitch,
+    tx: HashMap<String, Sender<Vec<u8>>>,
+    tun: Option<std::sync::Arc<Wintun>>,
+}
+
+static LOCAL: std::sync::OnceLock<std::sync::Mutex<LocalHub>> = std::sync::OnceLock::new();
+
+fn local() -> &'static std::sync::Mutex<LocalHub> {
+    LOCAL.get_or_init(|| {
+        std::sync::Mutex::new(LocalHub {
+            sw: LanSwitch::new(),
+            tx: HashMap::new(),
+            tun: None,
+        })
+    })
+}
+
+/// 进程内桥接：引擎侧用它替代 TCP 连接。
+pub struct LocalBridge {
+    net: String,
+    /// Receiver 不是 Sync，包一层 Mutex 才能让 Arc<BridgeAny> 跨线程共享
+    rx: std::sync::Mutex<Receiver<Vec<u8>>>,
+}
+
+impl LocalBridge {
+    pub fn connect(net: &str, adapter: &str) -> anyhow::Result<Self> {
+        let (tx, rx) = channel::<Vec<u8>>();
+        // 先建网卡（只建一次），再注册通道
+        {
+            let mut h = local().lock().map_err(|_| anyhow::anyhow!("锁中毒"))?;
+            if h.tun.is_none() {
+                let w = Wintun::create(adapter)?;
+                h.tun = Some(std::sync::Arc::new(w));
+                println!("[lan] 进程内网卡 {adapter} 已就绪（所有网络共用）");
+            }
+            h.sw.add_member(net);
+            h.tx.insert(net.to_string(), tx);
+        }
+        spawn_local_dispatcher();
+        println!("[lan] 已并入进程内共享网卡（网络 {net}）");
+        Ok(Self {
+            net: net.to_string(),
+            rx: std::sync::Mutex::new(rx),
+        })
+    }
+
+    pub fn set_vip(&self, vip: &str) {
+        self.set_vips(&[vip.to_string()]);
+    }
+
+    pub fn set_vips(&self, vips: &[String]) {
+        if let Ok(mut h) = local().lock() {
+            for v in vips.iter().filter(|v| !v.is_empty()) {
+                if let Ok(ip) = v.parse::<std::net::Ipv4Addr>() {
+                    h.sw.upsert_peer(
+                        ip,
+                        PeerRoute {
+                            net: self.net.clone(),
+                            peer_id: 0,
+                            device: String::new(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn send_frame(&self, frame: &[u8]) -> std::io::Result<()> {
+        let h = local().lock().map_err(|_| std::io::Error::other("锁中毒"))?;
+        match h.tun.as_ref() {
+            Some(t) if t.send(frame) => Ok(()),
+            _ => Err(std::io::Error::other("网卡未就绪")),
+        }
+    }
+
+    pub fn recv_frame(&self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // 阻塞等待分派线程投递；读线程本就该阻塞
+        let rx = match self.rx.lock() {
+            Ok(r) => r,
+            Err(_) => return Err(std::io::Error::other("锁中毒")),
+        };
+        match rx.recv() {
+            Ok(f) => {
+                let n = f.len().min(buf.len());
+                buf[..n].copy_from_slice(&f[..n]);
+                Ok(n)
+            }
+            Err(_) => Err(std::io::Error::other("通道已关闭")),
+        }
+    }
+}
+
+fn spawn_local_dispatcher() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if ONCE.set(()).is_err() {
+        return;
+    }
+    std::thread::spawn(|| loop {
+        let tun = match local().lock() {
+            Ok(h) => h.tun.clone(),
+            Err(_) => return,
+        };
+        let tun = match tun {
+            Some(t) => t,
+            None => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                continue;
+            }
+        };
+        let frames = tun.recv_batch(5);
+        if frames.is_empty() {
+            continue;
+        }
+        if let Ok(h) = local().lock() {
+            for frame in frames {
+                let targets = h.sw.fanout(&frame);
+                for t in targets {
+                    if let Some(s) = h.tx.get(&t) {
+                        let _ = s.send(frame.clone());
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// 引擎侧统一入口：有 VEYRA_LAN_PORT 走 TCP（兼容外部汇聚进程），
+/// 否则走进程内通道（低延迟，推荐）。
+pub enum BridgeAny {
+    Tcp(Bridge),
+    Local(LocalBridge),
+}
+
+impl BridgeAny {
+    pub fn connect(net: &str, adapter: &str) -> anyhow::Result<Self> {
+        match std::env::var("VEYRA_LAN_PORT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u16>().ok())
+        {
+            Some(port) => Ok(BridgeAny::Tcp(Bridge::connect(port, net)?)),
+            None => Ok(BridgeAny::Local(LocalBridge::connect(net, adapter)?)),
+        }
+    }
+    pub fn set_vip(&self, vip: &str) -> std::io::Result<()> {
+        match self {
+            BridgeAny::Tcp(b) => b.set_vip(vip),
+            BridgeAny::Local(b) => {
+                b.set_vip(vip);
+                Ok(())
+            }
+        }
+    }
+    pub fn set_vips(&self, vips: &[String]) {
+        if let BridgeAny::Local(b) = self {
+            b.set_vips(vips);
+        }
+    }
+    pub fn send_frame(&self, frame: &[u8]) -> std::io::Result<()> {
+        match self {
+            BridgeAny::Tcp(b) => b.send_frame(frame),
+            BridgeAny::Local(b) => b.send_frame(frame),
+        }
+    }
+    pub fn recv_frame(&self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            BridgeAny::Tcp(b) => b.recv_frame(buf),
+            BridgeAny::Local(b) => b.recv_frame(buf),
+        }
+    }
+}
+
 /// 成员进程持有的桥接句柄。
 pub struct Bridge {
     /// 读句柄：只有读线程用，永不与写方争锁

@@ -204,7 +204,7 @@ fn vips_changed(vips: &[String]) -> bool {
 #[derive(Clone)]
 enum FrameSink {
     Tun(std::sync::Arc<Wintun>),
-    Bridge(std::sync::Arc<crate::lan::Bridge>),
+    Bridge(std::sync::Arc<crate::lan::BridgeAny>),
 }
 
 impl FrameSink {
@@ -789,13 +789,19 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
 
     // 设了 VEYRA_LAN_PORT 就接入汇聚进程，与其它网络共用一张网卡；
     // 否则维持原来的独占 Wintun。
+    // 进程内模式：引擎与网卡同进程，不走 TCP 回环（延迟低约 360ms）
+    let lan_inproc = std::env::var("VEYRA_LAN_INPROC")
+        .map(|v| v.trim() == "1")
+        .unwrap_or(false);
     let bridge_port = std::env::var("VEYRA_LAN_PORT")
         .ok()
         .and_then(|v| v.trim().parse::<u16>().ok());
-    let sink = match bridge_port {
-        Some(port) => match crate::lan::Bridge::connect(port, &cfg.net) {
+    let bridged = bridge_port.is_some() || lan_inproc;
+    let adapter_name = std::env::var("VEYRA_LAN_ADAPTER").unwrap_or_else(|_| "VeyraLan".to_string());
+    let sink = match (bridge_port, lan_inproc) {
+        (Some(_), _) | (None, true) => match crate::lan::BridgeAny::connect(&cfg.net, &adapter_name) {
             Ok(b) => {
-                log_line(&format!("[{}] 已并入共享网卡（端口 {port}）", cfg.net));
+                log_line(&format!("[{}] 已并入共享网卡", cfg.net));
                 FrameSink::Bridge(std::sync::Arc::new(b))
             }
             Err(e) => {
@@ -808,7 +814,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                 return;
             }
         },
-        None => match Wintun::create(&cfg.adapter) {
+        (None, false) => match Wintun::create(&cfg.adapter) {
             Ok(w) => FrameSink::Tun(std::sync::Arc::new(w)),
             Err(e) => {
                 log_line(&format!("[{}] 创建网卡失败: {e}", cfg.net));
@@ -823,12 +829,12 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
         },
     };
     // 桥接模式下地址要配到共享网卡上，掩码用大一统的 /10
-    let active_adapter: String = if bridge_port.is_some() {
+    let active_adapter: String = if bridged {
         std::env::var("VEYRA_LAN_ADAPTER").unwrap_or_else(|_| "VeyraLan".to_string())
     } else {
         cfg.adapter.clone()
     };
-    let vip_mask: &str = if bridge_port.is_some() { "255.192.0.0" } else { "255.255.255.0" };
+    let vip_mask: &str = if bridged { "255.192.0.0" } else { "255.255.255.0" };
 
     log_line(&format!("[{}] 网卡已创建", cfg.net));
     if let Ok(mut g) = snap.lock() {
@@ -1200,7 +1206,7 @@ let fatal = is_fatal_server_error(&e);
                                     &format!("name={}", active_adapter),
                                     "static",
                                     &my_vip,
-                                    "255.255.255.0",
+                                    vip_mask,
                                 ]);
                                 let (code, out) = run_capture(&mut c);
                                 log_line(&format!(
