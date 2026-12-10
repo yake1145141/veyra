@@ -16,6 +16,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bridge;
+mod lan;
 mod commands;
 mod config;
 mod diag;
@@ -36,6 +37,19 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager};
 
 fn main() {
+    // 无界面汇聚模式：设了 VEYRA_LAN_SERVE_PORT 就只跑汇聚进程并退出，
+    // 不创建窗口。用于「一张网卡承载所有网络」的后台服务。
+    if let Ok(v) = std::env::var("VEYRA_LAN_SERVE_PORT") {
+        if let Ok(port) = v.trim().parse::<u16>() {
+            let adapter = std::env::var("VEYRA_LAN_ADAPTER")
+                .unwrap_or_else(|_| "VeyraLan".to_string());
+            let addr = std::env::var("VEYRA_LAN_ADDR").ok();
+            if let Err(e) = lan::run(&lan::LanCfg { port, adapter, addr }) {
+                eprintln!("[lan] 汇聚进程退出: {e}");
+            }
+            return;
+        }
+    }
     let state = Arc::new(AppState::new());
 
     let mut builder = tauri::Builder::default();

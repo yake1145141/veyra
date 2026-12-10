@@ -142,6 +142,13 @@ fn client_cfg_path() -> String {
 
 /// 私钥文件路径：与 device.json 同目录，但单独存放。
 fn identity_key_path() -> String {
+    // 多实例/多设备测试：身份私钥路径跟随 VEYRA_DEVICE_FILE 一起变，
+    // 否则两个实例会派生同一个设备码（设备码来自公钥，不是设备文件）
+    if let Ok(p) = std::env::var("VEYRA_DEVICE_FILE") {
+        if !p.trim().is_empty() {
+            return format!("{}.identity", p.trim());
+        }
+    }
     let d = device_path();
     let dir = std::path::Path::new(&d)
         .parent()
@@ -690,16 +697,77 @@ fn fs_on_confirm(
     true
 }
 
+
+/// 帧收发端：直连网卡，或接入汇聚进程共享的那张网卡。
+///
+/// 大局域网只有一张网卡，多个网络进程通过 Unix 数据报接入同一个汇聚进程。
+/// 对上层来说两者接口一致，所以注册、加密、打洞逻辑完全不用改。
+#[cfg(unix)]
+enum Sink {
+    Tap(tap::TapDevice),
+    Bridge(crate::lan::Bridge),
+}
+
+#[cfg(unix)]
+impl Sink {
+    fn send_frame(&mut self, frame: &[u8]) -> Result<()> {
+        match self {
+            Sink::Tap(d) => d.send_frame(frame).map_err(Into::into),
+            Sink::Bridge(b) => b.send_frame(frame).map_err(Into::into),
+        }
+    }
+    fn recv_frame(&mut self, buf: &mut [u8]) -> Result<usize> {
+        match self {
+            Sink::Tap(d) => d.recv_frame(buf).map_err(Into::into),
+            Sink::Bridge(b) => b.recv_frame(buf).map_err(Into::into),
+        }
+    }
+    fn fd(&self) -> i32 {
+        match self {
+            Sink::Tap(d) => d.fd(),
+            Sink::Bridge(b) => b.fd(),
+        }
+    }
+    fn is_l3(&self) -> bool {
+        match self {
+            Sink::Tap(d) => d.mode == tap::Mode::L3,
+            Sink::Bridge(_) => true,
+        }
+    }
+    fn name(&self) -> &str {
+        match self {
+            Sink::Tap(d) => &d.name,
+            Sink::Bridge(b) => b.tap_name(),
+        }
+    }
+    /// 掩码前缀：独占网卡按网络划 /24；共享网卡用大一统的 /10
+    fn prefix(&self) -> u8 {
+        match self {
+            Sink::Tap(_) => 24,
+            Sink::Bridge(_) => 10,
+        }
+    }
+}
+
 pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool) -> Result<()> {
     let dev_file = load_device();
     let identity = load_identity();
 
     let mode = cfg.tap_mode();
-    let mut dev = tap::TapDevice::open(&cfg.node.tap, mode)?;
+    // 设了 VEYRA_LAN_SOCK 就接入汇聚进程，与其它网络共用一张网卡；
+    // 否则保持原来的独占网卡行为，向后兼容。
+    let mut dev = match std::env::var("VEYRA_LAN_SOCK") {
+        Ok(sock) if !sock.trim().is_empty() => {
+            let b = crate::lan::Bridge::connect(std::path::Path::new(sock.trim()), net)?;
+            Sink::Bridge(b)
+        }
+        _ => Sink::Tap(tap::TapDevice::open(&cfg.node.tap, mode)?),
+    };
     let mtu = cfg.node.mtu;
-    tap::up(&dev.name, mtu)?;
-    dev.set_nonblocking(true)?;
-    println!("[tap] {} ({:?}) 已起 mtu={}", dev.name, mode, mtu);
+    if let Sink::Tap(_) = dev {
+        tap::up(dev.name(), mtu)?;
+        println!("[tap] {} ({:?}) 已起 mtu={}", dev.name(), mode, mtu);
+    }
 
     let udp = UdpSocket::bind(("0.0.0.0", cfg.node.port))?;
     udp.set_nonblocking(true)?;
@@ -967,7 +1035,7 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                             if let Some(owner) = peers.values().find(|p| p.vip == tip_str) {
                                 let reply_mac = wire::synthetic_mac(owner.id);
                                 let my_mac =
-                                    wire::iface_mac(&dev.name).unwrap_or([2, 0, 0, 0, 0, 1]);
+                                    wire::iface_mac(dev.name()).unwrap_or([2, 0, 0, 0, 0, 1]);
                                 let reply = wire::arp_reply(
                                     my_mac, reply_mac, tip, smac, _sip,
                                 );
@@ -1094,8 +1162,22 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                             if let Some(v) = your_vip {
                                 if my_vip.is_empty() {
                                     my_vip = v;
-                                    let _ = tap::add_addr(&dev.name, &format!("{my_vip}/24"));
+                                    let _ = tap::add_addr(dev.name(), &format!("{my_vip}/{}", dev.prefix()));
+                                    // 告诉汇聚进程我是谁，否则它无法把单播路由到我
+                                    if let Sink::Bridge(b) = &dev {
+                                        let _ = b.set_vip(&my_vip);
+                                    }
                                     println!("[tap] 虚拟 IP {my_vip}");
+                                }
+                            }
+                            // 把本网络里所有对端的虚拟地址也报给汇聚进程：
+                            // 只报自己的话，汇聚只知道本机成员，发往远端设备的
+                            // 帧会被当成未知单播丢弃，跨主机就不通。
+                            if let Sink::Bridge(b) = &dev {
+                                for pi in &list {
+                                    if !pi.vip.is_empty() {
+                                        let _ = b.set_vip(&pi.vip);
+                                    }
                                 }
                             }
                             my_id = your_id;
@@ -1290,8 +1372,8 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
     }
 }
 
-fn deliver(dev: &mut tap::TapDevice, mac_table: &mut HashMap<[u8; 6], u32>, f: &wire::Frame) {
-    if dev.mode == tap::Mode::L3 {
+fn deliver(dev: &mut Sink, mac_table: &mut HashMap<[u8; 6], u32>, f: &wire::Frame) {
+    if dev.is_l3() {
         if f.kind == wire::KIND_DATA_L3 {
             let _ = dev.send_frame(&f.body);
         } else if let Some(ip) = wire::eth_to_ip(&f.body) {
@@ -1301,7 +1383,7 @@ fn deliver(dev: &mut tap::TapDevice, mac_table: &mut HashMap<[u8; 6], u32>, f: &
     }
     if f.kind == wire::KIND_DATA_L3 {
         let mac = wire::synthetic_mac(f.src);
-        let my = wire::iface_mac(&dev.name).unwrap_or([2, 0, 0, 0, 0, 1]);
+        let my = wire::iface_mac(dev.name()).unwrap_or([2, 0, 0, 0, 0, 1]);
         let _ = dev.send_frame(&wire::ip_to_eth(&f.body, mac, my));
         return;
     }

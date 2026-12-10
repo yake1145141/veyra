@@ -148,6 +148,29 @@ impl Engine {
 
 
 pub static LOOP_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 帧收发端：独占 Wintun，或接入汇聚进程共享的那张网卡。
+///
+/// 大局域网只有一张网卡，多个网络进程通过 TCP 回环接入同一个汇聚进程。
+/// 对上层来说两者接口一致，注册、加密、打洞逻辑都不用改。
+#[derive(Clone)]
+enum FrameSink {
+    Tun(std::sync::Arc<Wintun>),
+    Bridge(std::sync::Arc<std::sync::Mutex<crate::lan::Bridge>>),
+}
+
+impl FrameSink {
+    fn send(&self, pkt: &[u8]) -> bool {
+        match self {
+            FrameSink::Tun(w) => w.send(pkt),
+            FrameSink::Bridge(b) => match b.lock() {
+                Ok(mut br) => br.send_frame(pkt).is_ok(),
+                Err(_) => false,
+            },
+        }
+    }
+}
+
 pub static WINTUN_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// 无窗口执行并捕获输出：(退出码, stdout+stderr)
@@ -719,27 +742,59 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
         identity.device_code()
     ));
 
-    let wn = match Wintun::create(&cfg.adapter) {
-        Ok(w) => Arc::new(w),
-        Err(e) => {
-            log_line(&format!("[{}] 创建网卡 {} 失败: {e}", cfg.net, cfg.adapter));
-            set_note(&snap, &format!("创建虚拟网卡失败: {e}"));
-            if let Ok(mut g) = snap.lock() {
-                g.running = false;
-                g.err = Some(format!("{e}"));
-                g.adapter_name = cfg.adapter.clone();
+    // 设了 VEYRA_LAN_PORT 就接入汇聚进程，与其它网络共用一张网卡；
+    // 否则维持原来的独占 Wintun。
+    let bridge_port = std::env::var("VEYRA_LAN_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok());
+    let sink = match bridge_port {
+        Some(port) => match crate::lan::Bridge::connect(port, &cfg.net) {
+            Ok(b) => {
+                log_line(&format!("[{}] 已并入共享网卡（端口 {port}）", cfg.net));
+                FrameSink::Bridge(std::sync::Arc::new(std::sync::Mutex::new(b)))
             }
-            return;
-        }
+            Err(e) => {
+                log_line(&format!("[{}] 接入汇聚进程失败: {e}", cfg.net));
+                set_note(&snap, &format!("接入共享网卡失败: {e}"));
+                if let Ok(mut g) = snap.lock() {
+                    g.running = false;
+                    g.err = Some(format!("{e}"));
+                }
+                return;
+            }
+        },
+        None => match Wintun::create(&cfg.adapter) {
+            Ok(w) => FrameSink::Tun(std::sync::Arc::new(w)),
+            Err(e) => {
+                log_line(&format!("[{}] 创建网卡失败: {e}", cfg.net));
+                set_note(&snap, &format!("创建网卡失败: {e}"));
+                if let Ok(mut g) = snap.lock() {
+                    g.running = false;
+                    g.err = Some(format!("{e}"));
+                    g.adapter_name = cfg.adapter.clone();
+                }
+                return;
+            }
+        },
     };
+    // 桥接模式下地址要配到共享网卡上，掩码用大一统的 /10
+    let active_adapter: String = if bridge_port.is_some() {
+        std::env::var("VEYRA_LAN_ADAPTER").unwrap_or_else(|_| "VeyraLan".to_string())
+    } else {
+        cfg.adapter.clone()
+    };
+    let vip_mask: &str = if bridge_port.is_some() { "255.192.0.0" } else { "255.255.255.0" };
+
     log_line(&format!("[{}] 网卡已创建", cfg.net));
     if let Ok(mut g) = snap.lock() {
         g.adapter_name = cfg.adapter.clone();
     }
-    let mut c = std::process::Command::new("netsh");
-    c.args(["interface", "ipv4", "set", "subinterface", &cfg.adapter, "mtu=1400", "store=active"]);
-    let (code, out) = run_capture(&mut c);
-    log_line(&format!("[{}] 设置 MTU 退出码={} {}", cfg.net, code, out));
+    if matches!(sink, FrameSink::Tun(_)) {
+        let mut c = std::process::Command::new("netsh");
+        c.args(["interface", "ipv4", "set", "subinterface", &cfg.adapter, "mtu=1400", "store=active"]);
+        let (code, out) = run_capture(&mut c);
+        log_line(&format!("[{}] 设置 MTU 退出码={} {}", cfg.net, code, out));
+    }
 
     let udp = match UdpSocket::bind(("0.0.0.0", cfg.port)) {
         Ok(u) => u,
@@ -779,15 +834,32 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
     // Wintun 读取线程（批量）
     let (tx_w, rx_w) = channel::<Vec<u8>>();
     {
-        let w = wn.clone();
+        let sk = sink.clone();
         let wk = wake_tx;
         let _ = std::thread::Builder::new().name("veyra-wintun".into()).spawn(move || loop {
             WINTUN_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let batch = w.recv_batch(500);
-            let had = !batch.is_empty();
-            for p in batch {
-                if tx_w.send(p).is_err() {
-                    return;
+            let mut had = false;
+            match &sk {
+                FrameSink::Tun(w) => {
+                    let batch = w.recv_batch(500);
+                    had = !batch.is_empty();
+                    for p in batch {
+                        if tx_w.send(p).is_err() {
+                            return;
+                        }
+                    }
+                }
+                FrameSink::Bridge(b) => {
+                    let mut buf = vec![0u8; 65536];
+                    match b.lock().map(|mut br| br.recv_frame(&mut buf)) {
+                        Ok(Ok(n)) => {
+                            had = true;
+                            if tx_w.send(buf[..n].to_vec()).is_err() {
+                                return;
+                            }
+                        }
+                        _ => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    }
                 }
             }
             if had {
@@ -1008,7 +1080,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                                         f.body.len() as u64,
                                         std::sync::atomic::Ordering::Relaxed,
                                     );
-                                    wn.send(&f.body);
+                                    sink.send(&f.body);
                                 }
                                 P::KIND_PING => {
                                     if let Some(pong) = P::seal(P::KIND_PONG, my_id, &psk, &f.body) {
@@ -1060,14 +1132,21 @@ let fatal = is_fatal_server_error(&e);
                         }
                         if let Some(v) = your_vip {
                             if my_vip.is_empty() {
-                                my_vip = v;
+                                my_vip = v.clone();
+                                // 告诉汇聚进程我是谁，否则它无法把单播路由到我
+                                if let FrameSink::Bridge(b) = &sink {
+                                    if let Ok(mut br) = b.lock() {
+                                        let _ = br.set_vip(&my_vip);
+                                    }
+                                    log_line(&format!("[{}] 共享网卡地址 {}", cfg.net, my_vip));
+                                }
                                 let mut c = std::process::Command::new("netsh");
                                 c.args([
                                     "interface",
                                     "ip",
                                     "set",
                                     "address",
-                                    &format!("name={}", cfg.adapter),
+                                    &format!("name={}", active_adapter),
                                     "static",
                                     &my_vip,
                                     "255.255.255.0",
@@ -1086,10 +1165,10 @@ let fatal = is_fatal_server_error(&e);
                                         "ip",
                                         "set",
                                         "address",
-                                        &format!("name={}", cfg.adapter),
+                                        &format!("name={}", active_adapter),
                                         "static",
                                         &my_vip,
-                                        "255.255.255.0",
+                                        vip_mask,
                                     ]);
                                     let (c2code, c2out) = run_capture(&mut c2);
                                     log_line(&format!(
@@ -1103,6 +1182,17 @@ let fatal = is_fatal_server_error(&e);
                         my_id = your_id;
                         owner = o;
                         sync_peers(&mut peers, &list);
+                    // 把本网络所有对端的虚拟地址也报给汇聚进程：
+                    // 只报自己的话，发往远端设备的帧会被当未知单播丢弃
+                    if let FrameSink::Bridge(b) = &sink {
+                        if let Ok(mut br) = b.lock() {
+                            for pi in &list {
+                                if !pi.vip.is_empty() {
+                                    let _ = br.set_vip(&pi.vip);
+                                }
+                            }
+                        }
+                    }
 
                         // ---------- 前向保密：对还没建会话的对端发起握手 ----------
                         if fs_enabled && my_id != 0 {
@@ -1186,7 +1276,7 @@ let fatal = is_fatal_server_error(&e);
                         }
                         match f.kind {
                             P::KIND_DATA | P::KIND_DATA_L3 => {
-                                wn.send(&f.body);
+                                sink.send(&f.body);
                             }
                             P::KIND_PING => {
                                 if let Some(pong) = P::seal(P::KIND_PONG, my_id, &psk, &f.body) {
