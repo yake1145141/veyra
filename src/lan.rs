@@ -225,6 +225,9 @@ impl Bridge {
             .ok()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| "lan0".to_string());
+        // 必须非阻塞：客户端的主循环靠 recv 返回 WouldBlock 才会继续跑，
+        // 阻塞在这里就再也处理不了服务端的 Peers 回复（VIP 就永远拿不到）
+        sock.set_nonblocking(true)?;
         println!("[lan] 已并入汇聚网卡 {tap_name}（网络 {net}）");
         Ok(Self { sock, tap_name })
     }
