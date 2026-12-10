@@ -509,7 +509,24 @@ pub fn save_report(body: &str) -> PathBuf {
     let dir = app_dir();
     let _ = std::fs::create_dir_all(&dir);
     let ts = stamp_str();
-    let path = dir.join(format!("diag-{ts}.txt"));
+    // 同一秒内并发生成会撞名：只判断 exists 是 TOCTOU——
+    // 两个调用可能同时看到「不存在」，然后互相覆盖。
+    // 用进程内自增序号保证路径唯一；跨进程再由 exists 兜底。
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut path = if seq == 0 {
+        dir.join(format!("diag-{ts}.txt"))
+    } else {
+        dir.join(format!("diag-{ts}-{seq}.txt"))
+    };
+    let mut n = 1u64;
+    while path.exists() {
+        path = dir.join(format!("diag-{ts}-{seq}-{n}.txt"));
+        n += 1;
+        if n > 999 {
+            break;
+        }
+    }
     let _ = std::fs::write(&path, body);
 
     // 同时放一份到桌面，方便发送
