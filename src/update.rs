@@ -12,6 +12,12 @@ use std::process::Command;
 /// 需要自动更新的部署方可以通过环境变量 `VEYRA_UPDATE_BASE` 指定自己的
 /// 更新源（形如 `https://你的域名/download`）。未设置时 `check_daily()`
 /// 直接返回 None，不做任何网络请求。
+/// 官方更新源。
+///
+/// 官方分发的客户端默认从这里检查更新；自建部署可以用
+/// `VEYRA_UPDATE_BASE` 覆盖，设成空字符串则完全关闭检查。
+const OFFICIAL_UPDATE_BASE: &str = "https://veyra.axzt.top";
+
 fn update_bases() -> Vec<String> {
     match std::env::var("VEYRA_UPDATE_BASE") {
         Ok(v) => {
@@ -22,7 +28,7 @@ fn update_bases() -> Vec<String> {
                 vec![v]
             }
         }
-        Err(_) => Vec::new(),
+        Err(_) => vec![OFFICIAL_UPDATE_BASE.to_string()],
     }
 }
 
