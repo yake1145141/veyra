@@ -28,6 +28,7 @@
 
 pub mod auth;
 pub mod router;
+pub mod switch;
 pub mod error;
 pub mod forward_secrecy;
 pub mod identity;
