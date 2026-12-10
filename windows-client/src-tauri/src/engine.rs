@@ -153,6 +153,33 @@ pub static LOOP_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 ///
 /// 大局域网只有一张网卡，多个网络进程通过 TCP 回环接入同一个汇聚进程。
 /// 对上层来说两者接口一致，注册、加密、打洞逻辑都不用改。
+
+// ---------------------------------------------------------------- 观测计数
+// 与汇聚进程的 [stat] 对齐，用于判断帧丢在哪一段。
+static E_IN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static E_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static E_DELIVER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn spawn_engine_stats(net: String) {
+    std::thread::spawn(move || {
+        use std::sync::atomic::Ordering;
+        let mut last = (0u64, 0u64, 0u64);
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let cur = (
+                E_IN.load(Ordering::Relaxed),
+                E_SENT.load(Ordering::Relaxed),
+                E_DELIVER.load(Ordering::Relaxed),
+            );
+            log_line(&format!(
+                "[estat][{}] 5s 内: 读网卡 {} 加密发出 {} 交付网卡 {}",
+                net, cur.0 - last.0, cur.1 - last.1, cur.2 - last.2
+            ));
+            last = cur;
+        }
+    });
+}
+
 #[derive(Clone)]
 enum FrameSink {
     Tun(std::sync::Arc<Wintun>),
@@ -793,6 +820,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
         log_line(&format!("[{}] 设置 MTU 退出码={} {}", cfg.net, code, out));
     }
 
+    spawn_engine_stats(cfg.net.clone());
     let udp = match UdpSocket::bind(("0.0.0.0", cfg.port)) {
         Ok(u) => u,
         Err(e) => {
@@ -851,6 +879,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                     match b.recv_frame(&mut buf) {
                         Ok(n) => {
                             had = true;
+                            E_IN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             if tx_w.send(buf[..n].to_vec()).is_err() {
                                 return;
                             }
@@ -1032,6 +1061,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                     if direct {
                         if let Some(a) = p.udp {
                             if udp.send_to(&sealed, a).is_ok() {
+                        E_SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 continue;
                             }
                         }
@@ -1077,7 +1107,9 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
                                         f.body.len() as u64,
                                         std::sync::atomic::Ordering::Relaxed,
                                     );
-                                    sink.send(&f.body);
+                                    if sink.send(&f.body) {
+                    E_DELIVER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                                 }
                                 P::KIND_PING => {
                                     if let Some(pong) = P::seal(P::KIND_PONG, my_id, &psk, &f.body) {
@@ -1269,7 +1301,9 @@ let fatal = is_fatal_server_error(&e);
                         }
                         match f.kind {
                             P::KIND_DATA | P::KIND_DATA_L3 => {
-                                sink.send(&f.body);
+                                if sink.send(&f.body) {
+                    E_DELIVER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                             }
                             P::KIND_PING => {
                                 if let Some(pong) = P::seal(P::KIND_PONG, my_id, &psk, &f.body) {
