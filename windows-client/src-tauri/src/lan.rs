@@ -81,6 +81,8 @@ pub fn parse_hello(msg: &[u8]) -> Option<String> {
 
 struct Member {
     net: String,
+    /// 只用于写。读线程用独立句柄在另一侧阻塞，
+    /// 所以这把锁永远不会被「阻塞中的读」占住，不会死锁。
     stream: Arc<Mutex<TcpStream>>,
 }
 
@@ -116,6 +118,9 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
 
     let sw = Arc::new(Mutex::new(LanSwitch::new()));
     let members: Arc<Mutex<Vec<Member>>> = Arc::new(Mutex::new(Vec::new()));
+    // 成员发来的帧经此通道交给主循环写网卡。
+    // 不能主循环和读线程同时读同一个流——那会互相抢字节，帧被吞或错位。
+    let (tx_tun, rx_tun) = std::sync::mpsc::channel::<Vec<u8>>();
 
     // 接入线程
     {
@@ -125,23 +130,23 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
             match listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nodelay(true).ok();
-                    let stream = Arc::new(Mutex::new(stream));
+                    let reader = match stream.try_clone() {
+                        Ok(r) => r,
+                        Err(_) => continue,
+                    };
+                    let writer = Arc::new(Mutex::new(stream));
                     let net_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
                     // 每个成员一个读线程
                     let (sw2, members2) = (sw.clone(), members.clone());
-                    let st2 = stream.clone();
+                    let st2 = writer;
                     let slot2 = net_slot.clone();
+                    let tx2 = tx_tun.clone();
+                    let mut rd = reader;
                     std::thread::spawn(move || {
                         loop {
-                            let msg = {
-                                let mut s = match st2.lock() {
-                                    Ok(s) => s,
-                                    Err(_) => return,
-                                };
-                                match read_msg(&mut *s) {
-                                    Ok(m) => m,
-                                    Err(_) => return,
-                                }
+                            let msg = match read_msg(&mut rd) {
+                                Ok(m) => m,
+                                Err(_) => return,
                             };
                             if let Some(net) = parse_hello(&msg) {
                                 if let Ok(mut g) = sw2.lock() {
@@ -158,6 +163,13 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
                                     });
                                 }
                                 println!("[lan] 网络 {net} 已并入");
+                                continue;
+                            }
+                            if msg.first() == Some(&MSG_FROM_MEMBER) && msg.len() > 1 {
+                                // 成员解出来的帧：交给主循环写进网卡
+                                if tx2.send(msg[1..].to_vec()).is_err() {
+                                    return;
+                                }
                                 continue;
                             }
                             if msg.first() == Some(&MSG_SET_VIP) {
@@ -212,29 +224,14 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
             let packet = pack(&payload);
             if let Ok(mv) = members.lock() {
                 for m in mv.iter().filter(|m| targets.contains(&m.net)) {
-                    if let Ok(mut s) = m.stream.lock() {
-                        let _ = s.write_all(&packet);
+                    if let Ok(mut w) = m.stream.lock() {
+                        let _ = w.write_all(&packet);
                     }
                 }
             }
-            // 成员 -> 网卡 在同一循环里做
-            if let Ok(mv) = members.lock() {
-                for m in mv.iter() {
-                    let msg = {
-                        let mut s = match m.stream.lock() {
-                            Ok(s) => s,
-                            Err(_) => continue,
-                        };
-                        s.set_nonblocking(true).ok();
-                        match read_msg(&mut *s) {
-                            Ok(v) => v,
-                            Err(_) => continue,
-                        }
-                    };
-                    if msg.first() == Some(&MSG_FROM_MEMBER) && msg.len() > 1 {
-                        let _ = tun.send(&msg[1..]);
-                    }
-                }
+            // 成员 -> 网卡：只从通道取，不去碰成员的流
+            while let Ok(frame) = rx_tun.try_recv() {
+                let _ = tun.send(&frame);
             }
         }
     }
@@ -273,7 +270,8 @@ impl Bridge {
 
     /// 收一个发给本网络的帧（非阻塞，无数据返回 WouldBlock）。
     pub fn recv_frame(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.stream.set_nonblocking(true)?;
+        // 必须阻塞读：TCP 是字节流，非阻塞下 read_exact 可能只读到半条消息，
+        // 剩下的字节留在流里，之后所有消息都会错位（Linux 用数据报是原子的，没这问题）
         let msg = read_msg(&mut self.stream)?;
         if msg.len() < 2 || msg[0] != MSG_TO_MEMBER {
             return Err(std::io::Error::new(
