@@ -260,7 +260,7 @@ pub fn run(cfg: &LanCfg) -> Result<()> {
 
     // 主循环：网卡 -> 成员
     loop {
-        let frames = tun.recv_batch(1);
+        let frames = tun.recv_batch(50);
         if !frames.is_empty() {
             C_TUN_IN.fetch_add(frames.len() as u64, Ordering::Relaxed);
         }

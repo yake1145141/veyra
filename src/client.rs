@@ -1368,7 +1368,7 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
                 libc::pollfd { fd: udp.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             ];
             unsafe {
-                libc::poll(fds.as_mut_ptr(), 2, 20);
+                libc::poll(fds.as_mut_ptr(), 2, 200);
             }
         }
     }

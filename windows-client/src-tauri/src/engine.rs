@@ -1102,7 +1102,7 @@ fn run_loop(cfg: Start, snap: Arc<Mutex<Snapshot>>, rx: Receiver<Cmd>) {
         }
 
         // 隧道 -> 本地：阻塞等第一个包（最长 200ms，空闲几乎不耗 CPU），随后 1ms 超时批量收
-        udp.set_read_timeout(Some(Duration::from_millis(20))).ok();
+        udp.set_read_timeout(Some(Duration::from_millis(200))).ok();
         let mut first_res = Some(udp.recv_from(&mut pkt));
         udp.set_read_timeout(Some(Duration::from_millis(1))).ok();
         {
