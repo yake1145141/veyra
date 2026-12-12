@@ -32,23 +32,17 @@ mod wire;
 /// `VEYRA_SERVER` / 配置文件覆盖它；自托管部署方也可以直接改这一行。
 /// 客户端不会把地址写死到无法修改。
 mod geo;
-#[cfg(unix)]
-mod lan;
 
 /// 内置服务器地址：随编译版本变化。
 ///
 /// 海外版与国内版是两个独立产品，各连自己的服务器，互不互通。
 /// 用 `VEYRA_EDITION=cn` 编译出国内版，其余情况为海外版。
 fn default_sup() -> &'static str {
-    if matches!(option_env!("VEYRA_EDITION"), Some("cn")) {
-        "150.242.246.20:7777"
-    } else {
-        "38.175.202.200:7777"
-    }
+    "150.242.246.20:7777"
 }
 
 /// 示例地址，仅用于错误提示与文档。
-const SUP_EXAMPLE: &str = "38.175.202.200:7777";
+const SUP_EXAMPLE: &str = "150.242.246.20:7777";
 
 #[derive(Parser, Debug)]
 #[command(name = "veyra", version, about = "Veyra —— 自建虚拟局域网（服务端可自托管）", arg_required_else_help = true)]
@@ -125,19 +119,6 @@ enum Cmd {
         check: bool,
     },
     /// 启动中继/会合服务器
-    /// 单网卡多网络汇聚（大局域网）：所有网络共用这一张网卡
-    #[cfg(unix)]
-    Lan {
-        /// 汇聚套接字路径，成员进程用它接入
-        #[arg(long, default_value = "/run/veyra/lan.sock")]
-        socket: String,
-        /// 网卡名
-        #[arg(long, default_value = "lan0")]
-        tap: String,
-        /// 共享网卡用的虚拟 IP（各成员上报的全局地址）
-        #[arg(long)]
-        addr: Option<String>,
-    },
     Supernode {
         /// 配置文件（TOML）；不填则用默认值 + 命令行参数
         #[arg(long)]
@@ -376,10 +357,6 @@ fn main() -> Result<()> {
     let global_server = cli.server.clone();
 
     match cli.cmd {
-        #[cfg(unix)]
-        Cmd::Lan { socket, tap, addr } => {
-            crate::lan::run(&crate::lan::LanCfg { socket, tap, addr })?;
-        }
         Cmd::Supernode {
             config,
             bind,

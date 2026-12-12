@@ -1595,11 +1595,25 @@ fn handle_reg(
     // 虚拟 IP 由设备码全局确定：同一设备在任何网络、任何官方服务器上
     // 都是同一个地址，加入新网络不会改变已有 IP。
     // 仍然把它记进 vip_of，便于管理接口展示与向后兼容。
-    let vip = vip_for_device(&a.device);
-    if let Some(n) = g.nets.get_mut(net) {
-        let last: u8 = vip.rsplit('.').next().and_then(|x| x.parse().ok()).unwrap_or(2);
-        n.vip_of.insert(a.device.to_string(), last);
-    }
+    // 按网络分配虚拟地址：同一网络的设备必须落在同一个 /24 内
+    // （100.64.{cidr}.{n}），这样客户端用 /24 掩码就能直达同网络全部设备。
+    // 全局确定性分配虽然「换网络 IP 不变」，但会把同网络设备打散到不同 /24，
+    // 导致 /24 掩码下互相不可达。
+    let vip = {
+        let cidr = g.nets.get(net).map(|n| n.cidr).unwrap_or(0);
+        let existing = g.nets.get(net).and_then(|n| n.vip_of.get(a.device).copied());
+        let last = match existing {
+            Some(v) => v,
+            None => {
+                let v = g.nets.get_mut(net).and_then(|n| next_vip(n)).unwrap_or(2);
+                if let Some(n) = g.nets.get_mut(net) {
+                    n.vip_of.insert(a.device.to_string(), v);
+                }
+                v
+            }
+        };
+        format!("100.64.{cidr}.{last}")
+    };
 
     // 复用或新建 peer
     let existing = g.peers.values().any(|p| p.device == a.device && p.net == net);

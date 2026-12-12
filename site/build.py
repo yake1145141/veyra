@@ -50,13 +50,13 @@ ROOT_FILES = [
 
 # download/ 下的产物（全部应在 dist/ 中存在）
 DL_FILES = [
-    "Veyra_1.1.2_x64-intl-setup.exe",
-    "veyra-win-x64-intl.exe",
+    "Veyra_1.2.2_x64-setup.exe",
+    "veyra-win-x64.exe",
     "wintun.dll",
     "WebView2Loader.dll",
-    "veyra-linux-intl-amd64",
+    "veyra-linux-amd64",
     "veyra-linux-arm64",
-    "veyra-android-1.1.1.apk",
+    "veyra-android-1.2.2.apk",
     "SHA256SUMS",
     "veyra-server.service",
     "veyra-client.service",

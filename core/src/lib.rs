@@ -27,9 +27,6 @@
 #![warn(missing_debug_implementations)]
 
 pub mod auth;
-pub mod router;
-pub mod switch;
-pub mod lifecycle;
 pub mod error;
 pub mod forward_secrecy;
 pub mod identity;

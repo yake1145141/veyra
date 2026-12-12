@@ -15,6 +15,22 @@ macro_rules! api {
     }};
 }
 
+/// 可选导出：存在就取，不存在返回 None。
+///
+/// WintunDeleteAdapter 是较新版本才有的导出。旧版（或第三方随包带的）
+/// wintun.dll 没有它，硬性要求会导致「缺少导出 WintunDeleteAdapter」直接失败，
+/// 而它只用于「适配器被占用时删掉重建」这一条降级路径。
+macro_rules! opt_api {
+    ($lib:expr, $name:literal, $ty:ty) => {{
+        let p = unsafe { GetProcAddress($lib, concat!($name, "\0").as_ptr()) };
+        if p.is_null() {
+            None
+        } else {
+            Some(unsafe { std::mem::transmute::<*mut c_void, $ty>(p) })
+        }
+    }};
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryW(name: *const u16) -> *mut c_void;
@@ -106,7 +122,15 @@ if let Ok(exe) = std::env::current_exe() {
         let wide_p = wide(&p.to_string_lossy());
         let lib = unsafe { LoadLibraryW(wide_p.as_ptr()) };
         if !lib.is_null() {
-            return Ok(lib);
+            // 校验核心导出，避免加载到同名的旧版/第三方 wintun.dll
+            let ok = !unsafe { GetProcAddress(lib, b"WintunCreateAdapter\0".as_ptr()) }
+                .is_null()
+                && !unsafe { GetProcAddress(lib, b"WintunStartSession\0".as_ptr()) }.is_null();
+            if ok {
+                log_line(&format!("[wintun] 已加载 {}", p.display()));
+                return Ok(lib);
+            }
+            tried.push(format!("{}（缺少核心导出，已跳过）", p.display()));
         }
     }
 }
@@ -189,8 +213,13 @@ impl Wintun {
         // 1247 = 初始化已完成，即该网卡已有活动会话（多半是另一个 Veyra 实例在占用）
         if session.is_null() && (last == 1247 || last == 183) {
             log_line("检测到网卡会话被占用，尝试自愈：删除并重建网卡");
-            let f_delete: FnDelete = api!(lib, "WintunDeleteAdapter", FnDelete);
-            unsafe { f_delete(adapter) };
+            // 没有该导出就不删，直接关闭后重建；不影响主流程
+            match opt_api!(lib, "WintunDeleteAdapter", FnDelete) {
+                Some(f_delete) => {
+                    unsafe { f_delete(adapter) };
+                }
+                None => log_line("wintun.dll 无 WintunDeleteAdapter 导出，跳过删除重建"),
+            };
             unsafe { f_close(adapter) };
             std::thread::sleep(std::time::Duration::from_millis(900));
             adapter = unsafe { f_create(n.as_ptr(), t.as_ptr(), std::ptr::null()) };

@@ -14,10 +14,10 @@ object VeyraCore {
      * 这是**默认值而不是唯一选项**：用户可以在「服务器设置」里改成任何
      * 自建地址，不需要重新编译 APK。留空则首次启动时提示用户填写。
      */
-    const val SUPERNODE = "38.175.202.200:7777"
+    const val SUPERNODE = "150.242.246.20:7777"
 
     /** 输入框提示文案用的示例地址。 */
-    const val SUPERNODE_EXAMPLE = "38.175.202.200:7777"
+    const val SUPERNODE_EXAMPLE = "150.242.246.20:7777"
 
     init {
         System.loadLibrary("veyra_core")

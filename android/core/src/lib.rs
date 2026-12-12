@@ -170,9 +170,28 @@ struct Ctx {
     last_reg: Instant,
 }
 
-/// 桌面端用不到的部分（locals 只在同公网 IP 时下发），这里保留空实现
-fn local_addrs(_port: u16) -> Vec<String> {
-    Vec::new()
+/// 收集本机的局域网地址，随注册上报给服务端，供对端尝试直连。
+///
+/// 之前这里是空实现，导致 Android 永远不告诉对端自己的内网地址，
+/// 对端只能走服务端中继——表现为「同一局域网内 PC 直连、手机全程中继」。
+///
+/// 用「连一个公网地址看源地址」的办法取，不会真的发包；
+/// 多次探测是为了覆盖 Wi-Fi / 移动网络等多个出口。
+fn local_addrs(port: u16) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for probe in ["8.8.8.8:80", "114.114.114.114:80", "223.5.5.5:80"] {
+        if let Ok(s) = UdpSocket::bind("0.0.0.0:0") {
+            if s.connect(probe).is_ok() {
+                if let Ok(a) = s.local_addr() {
+                    let ip = a.ip();
+                    if !ip.is_loopback() && !out.iter().any(|x| x.starts_with(&ip.to_string())) {
+                        out.push(format!("{ip}:{port}"));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// 从 Kotlin 传入的种子恢复设备身份。
@@ -219,7 +238,8 @@ impl Ctx {
             mode: "l3".into(),
             tcp_port: 0,
             create: !self.net_existed,
-            locals: local_addrs(0),
+            // 必须带真实端口：之前传 0 会下发 ip:0，对端根本无法直连，只能中继
+            locals: local_addrs(self.udp.local_addr().map(|a| a.port()).unwrap_or(0)),
             verify_key: if self.net_existed {
                 None
             } else {
