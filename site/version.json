@@ -2,7 +2,7 @@
   "version": "1.2.2",
   "protocol": 2,
   "released": "2026-12-11",
-  "notes": "1.2.2：修复部分机器报「wintun.dll 缺少导出 WintunDeleteAdapter」。现在会校验 DLL 导出、跳过不兼容的同名库，且该导出缺失时不再中断连接。",
+  "notes": "1.2.2：修复部分机器报「wintun.dll 缺少导出 WintunDeleteAdapter」；修复 Android 打开即崩溃；Android 现在会上报局域网地址，同一局域网内可与电脑直连（此前全程走中继）。",
   "base": "https://veyra.axzt.top",
   "windows": {
     "x64": {
@@ -25,9 +25,9 @@
     }
   },
   "android": {
-    "size": 6960823,
-    "sha256": "6f3907615d8f38243ae4b2690d6e88d527171e1f399e1211ffc4ee30f7ad5b64",
-    "url": "/download/veyra-android-1.2.2.apk?v=122b"
+    "size": 6960828,
+    "sha256": "a08ef51bcbdda17c4418b6309a551f9167b09c6f373e7a31c02ab905278eebbc",
+    "url": "/download/veyra-android-1.2.2.apk?v=122c"
   },
   "linux": {
     "amd64": {
