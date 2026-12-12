@@ -64,7 +64,7 @@ DL_FILES = [
 ]
 
 # 站点根额外文件（install.sh 由文档中的 curl 地址直接拉取）
-EXTRA_ROOT = [os.path.join(REPO, "install.sh")]
+EXTRA_ROOT = [os.path.join(REPO, "install.sh"), os.path.join(REPO, "uninstall.sh")]
 
 
 def sha256_file(path: str) -> str:

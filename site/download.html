@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>下载 Veyra v1.1.1 —— Windows / Android / Linux</title>
-<meta name="description" content="下载 Veyra v1.1.1 虚拟局域网工具：Windows 10/11 绿色版（x64），Linux 一键安装（x86_64 / ARM64）。支持自动更新、UDP 打洞直连与 TCP 回退。">
+<title>下载 Veyra v1.2.2 —— Windows / Android / Linux</title>
+<meta name="description" content="下载 Veyra v1.2.2 虚拟局域网工具：Windows 10/11 绿色版（x64），Linux 一键安装（x86_64 / ARM64）。支持自动更新、UDP 打洞直连与 TCP 回退。">
 <meta name="keywords" content="Veyra下载,虚拟局域网下载,组网软件下载,Windows组网工具,Linux组网安装,ARM组网,ARM64">
 <link rel="canonical" href="https://veyra.axzt.top/download.html">
 <meta name="robots" content="index,follow">
 <link rel="icon" href="veyra.ico" sizes="any">
 <link rel="stylesheet" href="style.css">
 <meta property="og:type" content="website">
-<meta property="og:title" content="下载 Veyra v1.1.1 —— Windows / Linux">
+<meta property="og:title" content="下载 Veyra v1.2.2 —— Windows / Linux">
 <meta property="og:description" content="Windows 安装包、Android APK 与 Linux 一键安装命令。">
 <meta property="og:url" content="https://veyra.axzt.top/download.html">
 <meta property="og:image" content="https://veyra.axzt.top/veyra.png">
@@ -19,7 +19,7 @@
 {
   "@context":"https://schema.org",
   "@type":"DownloadAction",
-  "name":"下载 Veyra v1.1.1",
+  "name":"下载 Veyra v1.2.2",
   "target":"https://veyra.axzt.top/download/Veyra_1.2.2_x64-setup.exe",
   "object":{
     "@type":"SoftwareApplication",
@@ -40,6 +40,7 @@
       <a href="index.html">首页</a>
       <a href="download.html">下载</a>
       <a href="docs.html">使用文档</a>
+      <a href="https://github.com/yake1145141/veyra" target="_blank" rel="noopener">开源仓库</a>
     </nav>
   </div>
 </header>
@@ -47,7 +48,7 @@
 <main class="wrap">
   <section>
     <h1>下载 Veyra</h1>
-    <p class="lead">当前版本 <strong>v1.1.1</strong> · Windows 桌面客户端 · Linux 命令行 · 端到端加密 · 支持自动更新</p>
+    <p class="lead">当前版本 <strong>v1.2.2</strong> · Windows 桌面客户端 · Linux 命令行 · 端到端加密 · 支持自动更新</p>
 
     <div class="dl">
       <article class="card">
@@ -55,9 +56,6 @@
         <p>Windows 10 / 11（x64）。安装包 2.0 MB，<strong>已内置 Wintun 驱动</strong>，装完即可用；支持开机自启、最小化到托盘、下次自动重连。</p>
         <p><a class="btn primary" href="https://veyra.axzt.top/download/Veyra_1.2.2_x64-setup.exe" download>下载 Veyra_1.2.2_x64-setup.exe</a></p>
         <p style="margin-top:10px"><a class="btn" href="https://veyra.axzt.top/download/veyra-win-x64.exe" download>绿色版 veyra-win-x64.exe</a></p>
-      <p style="margin-top:14px"><strong>国内版</strong>（连昆明服务器，中国大陆用户请用这个）：</p>
-      <p><a class="btn primary" href="https://veyra.axzt.top/download/Veyra_1.2.2_x64-setup.exe" download>下载国内版安装包</a></p>
-      <p style="margin-top:6px"><a class="btn" href="https://veyra.axzt.top/download/veyra-linux-amd64" download>国内版 Linux x86_64</a></p>
 
         <p class="muted" style="font-size:13px;color:#64748b">创建虚拟网卡需要管理员权限。安装包未做代码签名，首次运行可能出现 SmartScreen 提示。绿色版需与 <code>wintun.dll</code>、<code>WebView2Loader.dll</code> 放在同一目录（见 <code>SHA256SUMS</code> 同页的说明）。</p>
       </article>
@@ -117,18 +115,15 @@
       </article>
     </div>
 
-    <h2 style="margin-top:44px">v1.1.1 更新内容</h2>
+    <h2 style="margin-top:44px">v1.2.2 更新内容</h2>
     <table>
-      <thead><tr><th>类型</th><th>内容</th></tr></thead>
+      <thead><tr><th>类别</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td>新增</td><td><strong>Android 客户端</strong>：原生界面 + 系统 VpnService，与桌面端互通（arm64 / armv7 / x86_64）</td></tr>
-        <tr><td>新增</td><td>客户端自动更新（Windows 托盘检查更新 / Linux <code>veyra upgrade</code>），并校验安装包 sha256</td></tr>
-        <tr><td>改进</td><td>Windows 界面按网络分组显示成员，一眼分清多个网络；新增黑名单解除</td></tr>
-        <tr><td>修复</td><td>断电后多实例抢占虚拟网卡，导致「显示已入网但网卡没有 IP」</td></tr>
-        <tr><td>修复</td><td>开机自启因权限不足导致创建虚拟网卡失败（改为登录时以最高权限运行）</td></tr>
-        <tr><td>优化</td><td>空闲 CPU 占用：Windows 100% → 0.2%，Linux 12% → 0%</td></tr>
-        <tr><td>优化</td><td>降低杀软/沙箱误报：去掉进程枚举（改用窗口探测），自动更新文件不再写入 %TEMP%</td></tr>
-        <tr><td>文档</td><td>官网新增「安全检测」章节，逐条说明沙箱报告中每条行为标记的真实原因</td></tr>
+        <tr><td>修复</td><td>部分 Windows 机器报「wintun.dll 缺少导出 WintunDeleteAdapter」。现在加载前会校验 DLL 导出，跳过同名的旧版或第三方 DLL；该导出缺失也不再中断连接。</td></tr>
+        <tr><td>修复</td><td>Android 打开即崩溃（初始化顺序问题）。</td></tr>
+        <tr><td>修复</td><td>同一局域网内手机全程走中继。原因是本机局域网地址从未上报、端口传 0，对端没有直连候选；现在会上报真实地址与端口。</td></tr>
+        <tr><td>变更</td><td>服务端改为<strong>按网络分配虚拟地址</strong>（100.64.{网络编号}.{槽位}），同一网络的设备都落在同一个 /24 内，便于 /24 掩码下互通。</td></tr>
+        <tr><td>变更</td><td>仅保留国内服务器；客户端、安装脚本与更新清单都只指向国内服务器。</td></tr>
       </tbody>
     </table>
 
@@ -147,13 +142,13 @@
         <tr><td>疑似创建 Shellcode / 可能被加壳 / PE 节数量异常</td>
             <td>程序用 <strong>Rust</strong> 编写并做了体积优化与符号剥离，二进制熵值高、节表精简，属编译器特征而非加壳；<code>wintun.dll</code> 为运行时动态加载，也会被记为「可疑代码装载」。</td></tr>
         <tr><td>枚举进程或线程</td>
-            <td>v1.1.1 及更早版本为防止两个实例抢占虚拟网卡会枚举同名进程；<strong>v1.1.1 已改为窗口探测，不再枚举进程</strong>。</td></tr>
+            <td>v1.2.2 及更早版本为防止两个实例抢占虚拟网卡会枚举同名进程；<strong>v1.2.2 已改为窗口探测，不再枚举进程</strong>。</td></tr>
         <tr><td>在临时目录中创建文件</td>
             <td>自动更新（启用时）会下载版本清单与安装包，写到自己配置的更新源目录，不写系统临时目录。</td></tr>
         <tr><td>解析到可疑的顶级域名（TLD）</td>
             <td>若你从本域名下载，属<strong>域名信誉</strong>问题，与程序行为无关。客户端本身不内置任何域名。</td></tr>
         <tr><td>连接到无应答的 IP / 发起 HTTPS 请求</td>
-            <td>客户端只连接<strong>你自己填写的</strong>服务器地址。v1.1.1 起不内置官方服务器，也不默认发起更新检查。</td></tr>
+            <td>客户端只连接<strong>你自己填写的</strong>服务器地址。v1.2.2 起不内置官方服务器，也不默认发起更新检查。</td></tr>
         <tr><td>查询计算机名 / 获取系统信息 / 调用 COM</td>
             <td>默认设备名取本机计算机名；创建桌面快捷方式走 Shell 的 COM 接口。</td></tr>
       </tbody>
@@ -169,6 +164,7 @@
     <p><a href="index.html">返回首页</a> · <a href="docs.html">使用文档</a></p>
     <p class="muted">Veyra · 自建虚拟局域网 · MIT 开源</p>
   </div>
+  <div class="wrap"><p class="muted">源码以 MIT 许可证开源：<a href="https://github.com/yake1145141/veyra" target="_blank" rel="noopener">github.com/yake1145141/veyra</a></p></div>
 </footer>
 </body>
 </html>
