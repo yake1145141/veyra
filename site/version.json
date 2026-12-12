@@ -25,9 +25,9 @@
     }
   },
   "android": {
-    "size": 6960822,
-    "sha256": "f6266d3125be795f97d91bdf52f2e68fcd46c5c780089f64edeb7895ca364369",
-    "url": "/download/veyra-android-1.2.2.apk?v=122"
+    "size": 6960823,
+    "sha256": "6f3907615d8f38243ae4b2690d6e88d527171e1f399e1211ffc4ee30f7ad5b64",
+    "url": "/download/veyra-android-1.2.2.apk?v=122b"
   },
   "linux": {
     "amd64": {
