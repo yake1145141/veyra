@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Veyra 卸载脚本：停止服务、删除程序与 systemd 单元。
 # 默认保留 /etc/veyra 与 /var/lib/veyra（含网络数据），加 --purge 一并删除。
 set -euo pipefail
