@@ -28,7 +28,11 @@ class Prefs(ctx: Context) {
      */
     var server: String
         get() = sp.getString("server", "").let {
-            val stored = if (it.isNullOrEmpty()) VeyraCore.SUPERNODE else it
+            val saved = it.orEmpty().trim()
+            val stored = when (saved) {
+                "", "150.242.246.20:7777" -> VeyraCore.SUPERNODE
+                else -> saved
+            }
             // 自动选服只覆盖「内置默认」这一层；用户填过的地址照用
             if (wantsAutoPick()) geoRecommended ?: stored else stored
         }
@@ -73,7 +77,7 @@ class Prefs(ctx: Context) {
                 conn.disconnect()
                 val m = Regex("\"recommended\"\\s*:\\s*\"([^\"]+)\"").find(body)
                 val v = m?.groupValues?.get(1)?.trim()
-                if (!v.isNullOrEmpty() && v.contains(":")) {
+                if (v == VeyraCore.SUPERNODE) {
                     geoRecommended = v
                 }
             } catch (_: Throwable) {

@@ -73,10 +73,10 @@ mod tests {
 
     #[test]
     fn 能从响应里取出推荐地址() {
-        let body = r#"{"country": "CN", "region": "CN", "recommended": "150.242.246.20:7777", "servers": {"cn": "150.242.246.20:7777"}}"#;
+        let body = r#"{"country": "CN", "region": "CN", "recommended": "110.42.50.39:7777", "servers": {"cn": "110.42.50.39:7777"}}"#;
         assert_eq!(
             parse_recommended(body).as_deref(),
-            Some("150.242.246.20:7777")
+            Some("110.42.50.39:7777")
         );
     }
 

@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # ---------------------------------------------------------------- 配置
 
 OVERSEAS_SUP = os.environ.get("VEYRA_OVERSEAS_SUP", "38.175.202.200:7777")
-DOMESTIC_SUP = os.environ.get("VEYRA_DOMESTIC_SUP", "150.242.246.20:7777")
+DOMESTIC_SUP = os.environ.get("VEYRA_DOMESTIC_SUP", "110.42.50.39:7777")
 # 联邦同步用的共享密钥；两端必须一致
 FED_TOKEN = os.environ.get("VEYRA_FED_TOKEN", "")
 PORT = int(os.environ.get("VEYRA_API_PORT", "18080"))

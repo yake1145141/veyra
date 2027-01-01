@@ -1,44 +1,44 @@
 {
-  "version": "1.2.2",
+  "version": "1.2.3",
   "protocol": 2,
-  "released": "2026-12-11",
-  "notes": "1.2.2：修复部分机器报「wintun.dll 缺少导出 WintunDeleteAdapter」；修复 Android 打开即崩溃；Android 现在会上报局域网地址，同一局域网内可与电脑直连（此前全程走中继）。",
+  "released": "2027-01-01",
+  "notes": "官方服务器已迁移至 110.42.50.39:7777。升级后自动迁移旧官方地址。原有网络请等待原房主重新创建。",
   "base": "https://veyra.axzt.top",
   "windows": {
     "x64": {
-      "url": "/download/veyra-win-x64.exe?v=122",
-      "size": 6062080,
-      "sha256": "e6ea3549a40fe4a865b4f991bffb3029b183910b3d798ebf562064200a7500f3",
+      "url": "/download/veyra-win-x64.exe?v=23929e3fdb9c",
+      "size": 6063104,
+      "sha256": "23929e3fdb9c93a072bba7cb2664c18d47be2cabf506fb03bbc78ef1cfeada10",
       "note": "未做代码签名，首次运行会触发 SmartScreen 警告",
       "installer": {
-        "size": 2173686,
-        "sha256": "31b65c37cd054ed89942f2c5d5926a6ddd9216d3fb3157f1fdf40a0c92fc6bdc",
-        "url": "/download/Veyra_1.2.2_x64-setup.exe?v=122",
+        "size": 2173819,
+        "sha256": "9ad65a4fa87ef31e1ba77a42405a5270ff7deeb9e08a03d84953712a957c8e27",
+        "url": "/download/Veyra_1.2.3_x64-setup.exe?v=9ad65a4fa87e",
         "note": "NSIS 安装包，含 wintun.dll；需要 WebView2 运行时"
       },
       "portable": {
-        "size": 6062080,
-        "sha256": "e6ea3549a40fe4a865b4f991bffb3029b183910b3d798ebf562064200a7500f3",
-        "url": "/download/veyra-win-x64.exe?v=122",
+        "size": 6063104,
+        "sha256": "23929e3fdb9c93a072bba7cb2664c18d47be2cabf506fb03bbc78ef1cfeada10",
+        "url": "/download/veyra-win-x64.exe?v=23929e3fdb9c",
         "note": "绿色版；必须与 wintun.dll、WebView2Loader.dll 放同一目录"
       }
     }
   },
   "android": {
-    "size": 6960828,
-    "sha256": "a08ef51bcbdda17c4418b6309a551f9167b09c6f373e7a31c02ab905278eebbc",
-    "url": "/download/veyra-android-1.2.2.apk?v=122c"
+    "size": 6968930,
+    "sha256": "e572aa8748f29e9842bc60aca6497210f047b7f40afe2a6379790604b8a62bc7",
+    "url": "/download/veyra-android-1.2.3.apk?v=e572aa8748f2"
   },
   "linux": {
     "amd64": {
-      "size": 2188504,
-      "sha256": "a1faf1f5206e55dd7a055f61d3ce21f073e19a2a6e488a9f68885d4a9919c53a",
-      "url": "/download/veyra-linux-amd64?v=122"
+      "size": 2188760,
+      "sha256": "22db7ee9ae9c2b3b380be14f4436ec663b816e7df18db4f535831c2e97b05b00",
+      "url": "/download/veyra-linux-amd64?v=22db7ee9ae9c"
     },
     "arm64": {
-      "size": 1785456,
-      "sha256": "7f9d65b0730f218a28030f92067d958a639baeb64bbc2492fb61946cc6d827ac",
-      "url": "/download/veyra-linux-arm64?v=122"
+      "size": 1785536,
+      "sha256": "ada4321ac057a1efb9fc780970c7ef5e0d4b3bb47e9ac3fdb3cdc3aaf20580d7",
+      "url": "/download/veyra-linux-arm64?v=ada4321ac057"
     },
     "_comment": "musl 静态链接，不依赖目标机 glibc 版本"
   },

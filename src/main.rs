@@ -37,12 +37,14 @@ mod geo;
 ///
 /// 海外版与国内版是两个独立产品，各连自己的服务器，互不互通。
 /// 用 `VEYRA_EDITION=cn` 编译出国内版，其余情况为海外版。
+const PREVIOUS_OFFICIAL_SERVER: &str = "150.242.246.20:7777";
+
 fn default_sup() -> &'static str {
-    "150.242.246.20:7777"
+    "110.42.50.39:7777"
 }
 
 /// 示例地址，仅用于错误提示与文档。
-const SUP_EXAMPLE: &str = "150.242.246.20:7777";
+const SUP_EXAMPLE: &str = "110.42.50.39:7777";
 
 #[derive(Parser, Debug)]
 #[command(name = "veyra", version, about = "Veyra —— 自建虚拟局域网（服务端可自托管）", arg_required_else_help = true)]
@@ -439,7 +441,9 @@ fn main() -> Result<()> {
         #[cfg(unix)]
         Cmd::Join { network, password, name, supernode, tap, port, l2, tcp, foreground, slot, config } => {
             // 命令行/环境变量给出的地址（可能为空：此时要靠 --config 提供）
-            let cli_supernode = supernode.or(global_server);
+            let cli_supernode = supernode.or(global_server).map(|addr| {
+                if addr.trim() == PREVIOUS_OFFICIAL_SERVER { default_sup().into() } else { addr }
+            });
             // 没有显式指定服务器时，按出口 IP 选国内/海外官方节点。
             // 只有「命令行、环境变量、配置文件都没给」才自动选——
             // 自建服务端一律以用户配置为准，绝不偷偷改地址。
@@ -524,6 +528,9 @@ fn main() -> Result<()> {
                                 c.supernode.addr = s.clone();
                             }
                         }
+                        if c.supernode.addr.trim() == PREVIOUS_OFFICIAL_SERVER {
+                            c.supernode.addr = default_sup().into();
+                        }
                         c.node.tap = tap_name.clone();
                         c.node.port = port;
                         if l2 {
@@ -561,14 +568,18 @@ fn main() -> Result<()> {
                 .arg(&password)
                 .arg("--foreground")
                 .arg("--slot")
-                .arg(slot.to_string())
-                .arg("--supernode")
-                .arg(&supernode)
-                .env("VEYRA_SOCK", &sock)
+                .arg(slot.to_string());
+            if let Some(addr) = cli_supernode.as_deref() {
+                cmd.arg("--server").arg(addr);
+            }
+            cmd.env("VEYRA_SOCK", &sock)
                 .env("VEYRA_DEVICE_FILE", device_file_path())
                 .stdin(std::process::Stdio::null())
                 .stdout(log.try_clone().map_err(|e| anyhow::anyhow!("{e}"))?)
                 .stderr(log);
+            if let Some(path) = config.as_deref() {
+                cmd.arg("--config").arg(path);
+            }
             if let Some(n) = name {
                 cmd.arg("--name").arg(n);
             }

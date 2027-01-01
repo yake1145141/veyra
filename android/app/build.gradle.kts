@@ -55,8 +55,8 @@ android {
         applicationId = "top.axzt.veyra"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1202
-        versionName = "1.2.2"
+        versionCode = 1203
+        versionName = "1.2.3"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

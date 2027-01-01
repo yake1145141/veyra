@@ -712,7 +712,11 @@ pub fn run(cfg: &crate::config::Config, net: &str, password: &str, create: bool)
     let (new_fp, fs_supported) = verify_server_identity(
         &udp,
         sup,
-        cfg.supernode.fingerprint.as_deref(),
+        if cfg.supernode.addr.trim() == crate::default_sup() {
+            Some("6960:520b:e75e:44e2:0453:950d:2198:e576")
+        } else {
+            cfg.supernode.fingerprint.as_deref()
+        },
         Duration::from_secs(5),
     )?;
     if let Some(fp) = new_fp {

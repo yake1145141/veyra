@@ -16,8 +16,11 @@ use std::path::PathBuf;
 /// 内置服务器：随编译版本变化。
 ///
 /// 海外版与国内版是两个独立产品，各连自己的服务器，互不互通。
+const PREVIOUS_OFFICIAL_SERVER: &str = "150.242.246.20:7777";
+const OFFICIAL_FINGERPRINT: &str = "6960:520b:e75e:44e2:0453:950d:2198:e576";
+
 pub fn default_server() -> &'static str {
-    "150.242.246.20:7777"
+    "110.42.50.39:7777"
 }
 
 /// 当前版本标识，用于界面展示与日志。
@@ -69,7 +72,7 @@ pub fn recommend_server() -> Option<String> {
     if host.is_empty() || port.parse::<u16>().ok()? == 0 {
         return None;
     }
-    Some(val.to_string())
+    (val == default_server()).then(|| val.to_string())
 }
 
 /// 是否需要自动选服。
@@ -93,6 +96,9 @@ pub fn can_auto_pick(server: &str, auto: bool, fingerprint: &str) -> bool {
 ///
 /// 只有记录指纹时的地址与当前地址一致才返回；否则视为新服务器，走 TOFU。
 pub fn pinned_fingerprint(addr: &str, fp: &str, fp_addr: &str) -> Option<String> {
+    if addr.trim() == default_server() {
+        return Some(OFFICIAL_FINGERPRINT.to_string());
+    }
     if fp.trim().is_empty() {
         return None;
     }
@@ -274,6 +280,12 @@ impl Settings {
 
     /// 补齐空字段（设备码、主机名）。
     pub fn normalize(&mut self) {
+        if self.server.trim() == PREVIOUS_OFFICIAL_SERVER {
+            self.server = default_server().into();
+            self.server_fingerprint = OFFICIAL_FINGERPRINT.into();
+            self.server_fingerprint_addr = self.server.clone();
+        }
+        self.backup_servers.retain(|addr| addr.trim() != PREVIOUS_OFFICIAL_SERVER);
         let code = crate::identity_store::load_or_create().device_code();
         if self.device != code {
             self.device = code;
